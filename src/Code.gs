@@ -104,7 +104,7 @@ const ENTETE_REMP = ['Date', 'Garde', 'Créneau', 'Absent', 'Remplacé par', 'D�
 const COL_REMP = { date: 1, garde: 2, creneau: 3, absent: 4, remplacant: 5, debut: 6, fin: 7, commentaire: 8, verif: 9, par: 10, validation: 11 };
 const ENTETE_EFFECTIF = ['Garde', 'Grade', 'Nom', 'Permis', 'Fonction', 'Stagiaire'].concat(ORDRE_CASES).concat(['Remarque']);
 const ENTETE_GARDES = ['Garde', 'Active', 'Couleur', 'Chef de garde', 'Adjoint', 'Stagiaire par défaut',
-  'P1 le mardi', 'P1 le mercredi', 'P1 le jeudi', 'P1 du 1er lundi', 'P1 du 1er week-end', 'Notifications e-mail', 'Planning jusqu\'au', 'Tableur de la garde'];
+  'AST1 le mardi', 'AST1 le mercredi', 'AST1 le jeudi', 'AST1 du 1er lundi\n(puis tourne)', 'AST1 du 1er week-end\n(puis tourne)', 'Notifications e-mail', 'Planning jusqu\'au', 'Tableur de la garde'];
 const ENTETE_TRI = ['Garde', 'À partir du', 'Trinôme', 'Nom affiché', 'Membre 1 (chef d\'agrès)', 'Membre 2', 'Membre 3'];
 const ENTETE_MVT = ['Date d\'effet', 'Agent', 'Changement', 'Nouvelle valeur', 'Saisi par', 'Saisi le', 'Appliqué le'];
 const CHAMPS_MVT = { 'Garde': 1, 'Grade': 2, 'Permis': 4, 'Fonction': 5, 'Stagiaire': 6 };

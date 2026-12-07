@@ -41,9 +41,10 @@ function initialiser() {
 
 const INIT = {
   annee: 2027,
-  // [Garde, Actif, Chef, Adjoint, Stagiaire par défaut, P1 mar, mer, jeu, 1er lundi, 1er WE, notifications, planning jusqu'au]
+  // [Garde, Actif, Chef, Adjoint, Stagiaire par défaut, AST1 mar, mer, jeu, 1er lundi, 1er WE, notifications, planning jusqu'au]
   gardes: [
-    ['1', true, 'SAGUEZ Kevin', 'BONNEFOY Benoît', 'GRANGER Noé', 'T2', 'T3', 'T1', 'T1', 'T1', 'kevsaguez@gmail.com'],
+    // AST1 fixe en semaine : G1 = mardi Kevin (T1), mercredi Marion (T2), jeudi Benoît (T3). Autres gardes : à confirmer par le chef dans l'appli.
+    ['1', true, 'SAGUEZ Kevin', 'BONNEFOY Benoît', 'GRANGER Noé', 'T1', 'T2', 'T3', 'T1', 'T1', 'kevsaguez@gmail.com'],
     ['2', true, 'RION Thierry', 'GIGANTE Eric', 'HOTTIN Noé', 'T2', 'T3', 'T1', 'T1', 'T1', 'ericgigante85@gmail.com, FabienBoyat@gmail.com, marydus16@gmail.com'],
     ['3', false, 'LAMIRAL Frédéric', 'GARAUDE Cyril', '', 'T2', 'T3', 'T1', 'T1', 'T1', ''],
     ['4', true, 'BROYER Christophe', 'BROYER Emilien', 'GRANGER Baptiste', 'T2', 'T3', 'T1', 'T1', 'T1', '', '2027-03-31'],
@@ -204,7 +205,7 @@ function initParametres(ss) {
     ['Adresse de la page d\'accueil', 'https://kevsaguez-debug.github.io/Gestion_Garde/', 'page avec l\'icône : les liens personnels l\'utilisent'],
     ['', '', ''],
     ['OÙ RÉGLER QUOI', '', ''],
-    ['Gardes', 'chef, adjoint, stagiaire par défaut, rotation des P1, e-mails, garde active ou non', ''],
+    ['Gardes', 'chef, adjoint, stagiaire par défaut, trinôme d\'AST1 du mardi / mercredi / jeudi, e-mails, garde active ou non', ''],
     ['Trinômes', 'une version par date : la nouvelle composition s\'applique à partir de sa date', ''],
     ['Effectif', 'tous les agents du centre, leurs codes et compétences', ''],
     ['Calendrier', 'une ligne par jour de garde : date + n° de garde', ''],
@@ -213,11 +214,11 @@ function initParametres(ss) {
     ['', '', ''],
     ['RÈGLES APPLIQUÉES', '', ''],
     ['• Nuit 19h-07h : AST1 + AST2 = FPTSR (6), AST3 = VSAV ou EPC.', '', ''],
-    ['• Week-end : chaque trinôme fait une nuit en P1, une en P2, une en P3 (ven → sam → dim).', '', ''],
-    ['• Postes (VSAV en 4 min) : samedi jour, dimanche matin, dimanche après-midi. Le P1 du samedi soir est posté le dimanche après-midi.', '', ''],
+    ['• Week-end : chaque trinôme fait une nuit en AST1, une en AST2, une en AST3 (ven → sam → dim).', '', ''],
+    ['• Postes (VSAV en 4 min) : samedi jour, dimanche matin, dimanche après-midi. L\'AST1 du samedi soir est posté le dimanche après-midi.', '', ''],
     ['• Férié de semaine : rattaché au week-end le plus proche, chaque trinôme fait 12h postées. Vendredi férié : journée postée par le P3 de la nuit.', '', ''],
-    ['• Le jour, le trinôme P1 en astreinte est celui qui est P1 la nuit suivante.', '', ''],
-    ['• Nuits de semaine : le trinôme qui sort d\'une nuit en P1 passe en P3, sinon P2/P3 équilibrés sur l\'année.', '', ''],
+    ['• Le jour, le trinôme en AST1 est celui qui est en AST1 la nuit suivante.', '', ''],
+    ['• Nuits de semaine : le trinôme qui sort d\'une nuit en AST1 passe en AST3, sinon AST2/AST3 équilibrés sur l\'année.', '', ''],
     ['• Compétences : CA FPTSR ⊃ CA VSAV ⊃ Chef d\'équipe ; CA EPC ⊃ Chef d\'équipe ; COD2 et COD6 ⊃ COD1 ⊃ COD0.', '', ''],
   ];
   sh.getRange(1, 1, v.length, 3).setValues(v);
@@ -243,7 +244,7 @@ function initGardes(ss) {
   sh.setColumnWidth(1, 60); sh.setColumnWidth(2, 60); sh.setColumnWidth(3, 80); sh.setColumnWidths(4, 3, 190);
   sh.setColumnWidths(7, 5, 90); sh.setColumnWidth(12, 420);
   sh.getRange(1, 2).setNote('Cochée : la garde a son planning et utilise l\'appli. Il faut aussi ses trinômes et ses dates dans Calendrier.');
-  sh.getRange(1, 7).setNote('Rotation des P1 de la garde : T1, T2 ou T3 (voir onglet Trinômes).');
+  sh.getRange(1, 7).setNote('Trinôme d\'astreinte 1 fixe chaque soir de semaine : T1, T2 ou T3 (colonne C de l\'onglet Trinômes). Chaque chef de garde le règle dans l\'appli : Mon équipe › Réglages.');
   sh.getRange(2, 13, 4, 1).setNumberFormat('dd/MM/yyyy');
   sh.setColumnWidth(14, 260);
   sh.getRange(1, 14).setNote('Tableur en lecture seule de la garde (ses mois + compteurs). Créé par le menu « 📄 Créer / mettre à jour les tableurs par garde ». Effacer le lien = ne plus le mettre à jour.');

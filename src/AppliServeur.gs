@@ -551,7 +551,23 @@ function apiTableauBord(jeton, garde) {
   }
   return { garde: garde, couleur: ctx.d.gardes[garde].couleur, gere: ctx.gere.filter(function (g) { return ctx.actives.indexOf(g) >= 0; }),
     nonRemplaces: nonRemplaces, sousArmes: sousArmes, nbMois: nbMois, aTraiter: aTraiter.slice(0, 12), dernieres: dernieres, urlPlanning: urlTableur_(ctx), libTableur: libTableur_(ctx),
-    renforts: renfortsAValider_(ctx, garde) };
+    renforts: renfortsAValider_(ctx, garde),
+    ast1AConfirmer: !PropertiesService.getScriptProperties().getProperty('AST1_OK_' + garde), ast1: ast1Libelles_(ctx.d, garde) };
+}
+
+/** « Mar. Trinôme Kevin · Mer. Trinôme Marion · Jeu. Trinôme Benoît » (version de trinômes en cours). */
+function ast1Libelles_(d, garde) {
+  const G = d.gardes[garde], noms = nomsTrinomes_(d, garde);
+  return 'Mardi : ' + noms[G.p1Fixe[2]] + ' · mercredi : ' + noms[G.p1Fixe[3]] + ' · jeudi : ' + noms[G.p1Fixe[4]];
+}
+function nomsTrinomes_(d, garde) {
+  const auj = Utilities.formatDate(new Date(), d.tz, 'yyyy-MM-dd');
+  const vs = (d.trinomes[garde] || []).filter(function (v) { return v.depuis <= auj; });
+  const v = vs[vs.length - 1] || (d.trinomes[garde] || [])[0];
+  return [0, 1, 2].map(function (i) {
+    const t = v && v.liste[i];
+    return t && t.nom ? t.nom : 'T' + (i + 1);
+  });
 }
 
 // ======================= API : renforts ===========================
@@ -762,6 +778,8 @@ function apiEquipe(jeton, garde) {
   if (garde === 'HG') return out;
   const G = d.gardes[garde];
   out.reglages = { active: G.active, chef: G.chef, adjoint: G.adjoint, stagiaireDefaut: G.stagiaireDefaut, notifications: G.notifications.join(', '),
+    noms: nomsTrinomes_(d, garde),
+    ast1Confirme: !!PropertiesService.getScriptProperties().getProperty('AST1_OK_' + garde),
     p1: { mardi: 'T' + (G.p1Fixe[2] + 1), mercredi: 'T' + (G.p1Fixe[3] + 1), jeudi: 'T' + (G.p1Fixe[4] + 1), lundi: 'T' + (G.p1Lundi + 1), weekend: 'T' + (G.p1Weekend + 1) } };
   const versions = (d.trinomes[garde] || []).map(function (v) {
     return { depuis: v.depuis, date: v.depuis === '0000-00-00' ? 'début' : v.depuis.split('-').reverse().join('/'),
@@ -990,8 +1008,11 @@ function apiEnregistrerReglages(jeton, garde, data) {
   const mails = String(data.notifications || '').split(/[\s,;]+/).filter(function (x) { return /@/.test(x); }).join(', ');
   ecrire(12, 'E-mails', G.notifications.join(', '), mails);
   const p1 = data.p1 || {};
-  [[7, 'P1 le mardi', G.p1Fixe[2], p1.mardi], [8, 'P1 le mercredi', G.p1Fixe[3], p1.mercredi], [9, 'P1 le jeudi', G.p1Fixe[4], p1.jeudi],
-   [10, 'P1 du 1er lundi', G.p1Lundi, p1.lundi], [11, 'P1 du 1er week-end', G.p1Weekend, p1.weekend]].forEach(function (x) {
+  if (p1.mardi && (p1.mardi === p1.mercredi || p1.mardi === p1.jeudi || p1.mercredi === p1.jeudi)) {
+    throw new Error('Mardi, mercredi et jeudi : il faut trois trinômes différents en AST1.');
+  }
+  [[7, 'AST1 le mardi', G.p1Fixe[2], p1.mardi], [8, 'AST1 le mercredi', G.p1Fixe[3], p1.mercredi], [9, 'AST1 le jeudi', G.p1Fixe[4], p1.jeudi],
+   [10, 'AST1 du 1er lundi', G.p1Lundi, p1.lundi], [11, 'AST1 du 1er week-end', G.p1Weekend, p1.weekend]].forEach(function (x) {
     if (T.indexOf(x[3]) >= 0) ecrire(x[0], x[1], T[x[2]], x[3]);
   });
   if (ctx.superAdmin) {
@@ -999,7 +1020,8 @@ function apiEnregistrerReglages(jeton, garde, data) {
     ecrire(5, 'Adjoint', G.adjoint, data.adjoint || '');
     if (data.active !== undefined && !!data.active !== !!G.active) { sh.getRange(G.ligne, 2).setValue(!!data.active); modifs.push(data.active ? 'Garde activée' : 'Garde désactivée'); }
   }
-  if (!modifs.length) return { ok: true, message: 'Aucune modification.' };
+  if (data.p1 && data.p1.mardi) PropertiesService.getScriptProperties().setProperty('AST1_OK_' + garde, nettoyer(ctx.nom) + ' · ' + Utilities.formatDate(new Date(), ctx.d.tz, 'dd/MM/yyyy'));
+  if (!modifs.length) return { ok: true, message: data.p1 && data.p1.mardi ? 'Jours d\'AST1 confirmés, rien n\'a changé.' : 'Aucune modification.' };
   if (modifs.some(function (m) { return /^(Chef|Adjoint)/.test(m); })) trierEffectif(ctx.ss);
   modifs.forEach(function (m) { journaliser(ctx.ss, ctx.nom, garde, '', m); });
   if (!ctx.superAdmin) notifierAdmin_(ctx, '[Garde ' + garde + '] Réglages modifiés', '<p>' + modifs.map(echapper_).join('<br>') + '</p><p>Par ' + echapper_(ctx.nom) + '</p>');

@@ -351,6 +351,25 @@ test('renforts : je me propose, le chef valide, la garde passe à 9', () => {
   assert(!G.apiRenforts(LAMIRAL).miens.some(x => x.cle === mienne.cle && x.etat === 'valide'));
 });
 
+test('AST1 fixe en semaine : G1 mardi Kevin, mercredi Marion, jeudi Benoît ; chaque chef confirme', () => {
+  const ssN = new Classeur(), GN = creerContexte(ssN); GN.initialiser();
+  const p = GN.construirePlanning(GN.lireDonnees(ssN));
+  const ast1 = jour => { const c = p.creneaux.find(c => c.garde === '1' && c.type === 'NUIT' && G.jourSemaine(c.cle) === jour && !c.weekend); return c.positions.find(x => x.role === 'AST1').titulaire; };
+  assert.strictEqual(ast1(2), 'SAGUEZ Kevin');
+  assert.strictEqual(ast1(3), 'PATRU Marion');
+  assert.strictEqual(ast1(4), 'BONNEFOY Benoît');
+  const tb = G.apiTableauBord(ERIC, '2');
+  assert(tb.ast1AConfirmer && /Trinôme Thierry|Trinôme Éric|Trinôme Fabien/.test(tb.ast1), 'rappel avec les noms');
+  const q = G.apiEquipe(ERIC, '2');
+  assert.deepStrictEqual(Array.from(q.reglages.noms), ['Trinôme Thierry', 'Trinôme Éric', 'Trinôme Fabien']);
+  assert.throws(() => G.apiEnregistrerReglages(ERIC, '2', Object.assign({}, q.reglages, { p1: { mardi: 'T1', mercredi: 'T1', jeudi: 'T2', lundi: 'T1', weekend: 'T1' } })), /trois trinômes différents/);
+  G.apiEnregistrerReglages(ERIC, '2', { stagiaireDefaut: q.reglages.stagiaireDefaut, notifications: q.reglages.notifications, p1: { mardi: 'T3', mercredi: 'T1', jeudi: 'T2', lundi: 'T1', weekend: 'T1' } });
+  assert(!G.apiTableauBord(ERIC, '2').ast1AConfirmer, 'confirmé');
+  const p2 = planning().p;
+  const c = p2.creneaux.find(c => c.garde === '2' && c.type === 'NUIT' && G.jourSemaine(c.cle) === 2 && !c.weekend);
+  assert.strictEqual(c.positions.find(x => x.role === 'AST1').titulaire, 'BOYAT Fabien', 'G2 : mardi = trinôme Fabien');
+});
+
 test('un tableur par garde : ses mois, ses remplacements, rien des autres', () => {
   G.creerTableursGarde();
   const gardesSh = ss.getSheetByName('Gardes');
