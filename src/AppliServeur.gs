@@ -552,6 +552,7 @@ function apiTableauBord(jeton, garde) {
   return { garde: garde, couleur: ctx.d.gardes[garde].couleur, gere: ctx.gere.filter(function (g) { return ctx.actives.indexOf(g) >= 0; }),
     nonRemplaces: nonRemplaces, sousArmes: sousArmes, nbMois: nbMois, aTraiter: aTraiter.slice(0, 12), dernieres: dernieres, urlPlanning: urlTableur_(ctx), libTableur: libTableur_(ctx),
     renforts: renfortsAValider_(ctx, garde),
+    dernierRecalcul: dernierRecalcul_(ctx.d),
     ast1AConfirmer: !PropertiesService.getScriptProperties().getProperty('AST1_OK_' + garde), ast1: ast1Libelles_(ctx.d, garde) };
 }
 
@@ -990,6 +991,20 @@ function apiSupprimerTrinomes(jeton, garde, depuis) {
 }
 
 /** Réglages d'une garde. Chef / adjoint : stagiaire, e-mails, rotation. Super admin : aussi chef, adjoint, active. */
+/** Bouton « Recalculer le planning » (utile sur téléphone, où le menu du tableur n'existe pas). */
+function apiRecalculer(jeton) {
+  const ctx = contexte_(jeton);
+  if (!ctx.superAdmin && !ctx.gere.length) throw new Error('Réservé aux chefs de garde, adjoints et super admins.');
+  appliquerMouvementsDus(ctx.ss);
+  generer(ctx.ss, null);
+  journaliser(ctx.ss, ctx.nom, ctx.gere[0] || '', '', 'Recalcul complet du planning (bouton de l\'appli)');
+  return { ok: true, dernier: dernierRecalcul_(ctx.d) };
+}
+function dernierRecalcul_(d) {
+  const t = Number(PropertiesService.getScriptProperties().getProperty('DERNIER_RECALCUL') || 0);
+  return t ? Utilities.formatDate(new Date(t), d.tz, 'dd/MM/yyyy à HH:mm') : 'jamais';
+}
+
 function apiEnregistrerReglages(jeton, garde, data) {
   const ctx = contexte_(jeton);
   garde = gardeValide_(ctx, garde);

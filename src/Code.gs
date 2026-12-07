@@ -323,17 +323,73 @@ function genererMoisActif() {
 // ======================= GÉNÉRATION ===============================
 
 /** moisCibles : liste 'yyyy-mm' à régénérer, ou null pour tout. */
-function generer(ss, moisCibles) {
-  const lock = LockService.getDocumentLock();
-  if (!lock.tryLock(25000)) return;
+/**
+ * Recalcul avec file d'attente : une demande qui arrive pendant un recalcul n'est jamais perdue
+ * (plusieurs cases modifiées d'affilée, sur iPhone par exemple). Elle est notée, et le recalcul
+ * en cours la traite en sortant ; s'il manque de temps, une reprise est programmée une minute après.
+ */
+const PROP_ATTENTE = 'RECALCUL_EN_ATTENTE';
+
+function noterAttente_(moisCibles) {
+  const props = PropertiesService.getScriptProperties();
+  const verrou = LockService.getScriptLock();
+  verrou.tryLock(10000);
   try {
-    genererSansVerrou(ss, moisCibles);
+    const avant = props.getProperty(PROP_ATTENTE);
+    let v;
+    if (!moisCibles || avant === 'TOUT') v = 'TOUT';
+    else {
+      const l = avant ? JSON.parse(avant) : [];
+      moisCibles.forEach(function (m) { if (l.indexOf(m) < 0) l.push(m); });
+      v = JSON.stringify(l);
+    }
+    props.setProperty(PROP_ATTENTE, v);
+  } finally { verrou.releaseLock(); }
+}
+
+function prendreAttente_() {
+  const props = PropertiesService.getScriptProperties();
+  const verrou = LockService.getScriptLock();
+  verrou.tryLock(10000);
+  try {
+    const v = props.getProperty(PROP_ATTENTE);
+    if (!v) return undefined;
+    props.deleteProperty(PROP_ATTENTE);
+    return v === 'TOUT' ? null : JSON.parse(v);
+  } finally { verrou.releaseLock(); }
+}
+
+function generer(ss, moisCibles) {
+  noterAttente_(moisCibles);
+  const lock = LockService.getDocumentLock();
+  if (!lock.tryLock(30000)) { programmerReprise_(); return; } // le recalcul en cours (ou la reprise) s'en chargera
+  const debut = Date.now();
+  try {
+    let m;
+    while ((m = prendreAttente_()) !== undefined) {
+      genererSansVerrou(ss, m);
+      if (Date.now() - debut > 240000 && PropertiesService.getScriptProperties().getProperty(PROP_ATTENTE)) { programmerReprise_(); break; }
+    }
   } finally {
     lock.releaseLock();
   }
 }
 
+function programmerReprise_() {
+  const deja = ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === 'repriseRecalcul'; });
+  if (!deja) ScriptApp.newTrigger('repriseRecalcul').timeBased().after(60000).create();
+}
+
+/** Déclencheur ponctuel : termine les recalculs restés en attente. */
+function repriseRecalcul() {
+  ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'repriseRecalcul') ScriptApp.deleteTrigger(t); });
+  const id = PropertiesService.getScriptProperties().getProperty('SS_ID');
+  const ss = id ? SpreadsheetApp.openById(id) : SpreadsheetApp.getActive();
+  if (PropertiesService.getScriptProperties().getProperty(PROP_ATTENTE)) generer(ss, null);
+}
+
 function genererSansVerrou(ss, moisCibles) {
+  if (!moisCibles) PropertiesService.getScriptProperties().setProperty('DERNIER_RECALCUL', String(Date.now()));
   const d = lireDonnees(ss);
   const planning = construirePlanning(d);
   appliquerRemplacements(planning, d);

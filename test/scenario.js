@@ -376,6 +376,30 @@ test('AST1 fixe en semaine : G1 mardi Kevin, mercredi Marion, jeudi Benoît ; ch
   assert.strictEqual(c.positions.find(x => x.role === 'AST1').titulaire, 'BOYAT Fabien', 'G2 : mardi = trinôme Fabien');
 });
 
+test('recalcul : une modification faite pendant un recalcul n\'est jamais perdue', () => {
+  // un recalcul est en cours (verrou pris) : la demande est mise en attente et une reprise est programmée
+  G.__occupe = true;
+  G.generer(ss, null);
+  assert.strictEqual(G.__props.RECALCUL_EN_ATTENTE, 'TOUT');
+  assert(G.__declencheurs.includes('repriseRecalcul'), 'reprise programmée');
+  G.generer(ss, ['2027-03']);
+  assert.strictEqual(G.__props.RECALCUL_EN_ATTENTE, 'TOUT', 'TOUT absorbe les mois');
+  assert.strictEqual(G.__declencheurs.filter(n => n === 'repriseRecalcul').length, 1, 'une seule reprise');
+  G.__occupe = false;
+  G.repriseRecalcul();
+  assert(!G.__props.RECALCUL_EN_ATTENTE, 'file vidée');
+  assert(!G.__declencheurs.length, 'reprise supprimée');
+  // fusion des mois
+  G.__occupe = true; G.generer(ss, ['2027-02']); G.generer(ss, ['2027-05', '2027-02']); G.__occupe = false;
+  assert.deepStrictEqual(JSON.parse(G.__props.RECALCUL_EN_ATTENTE), ['2027-02', '2027-05']);
+  G.repriseRecalcul();
+  // bouton de l'appli
+  const r = G.apiRecalculer(ERIC);
+  assert(/\d\d\/\d\d\/\d{4} à \d\d:\d\d/.test(r.dernier));
+  assert(/\d\d\/\d\d\/\d{4}/.test(G.apiTableauBord(ERIC, '2').dernierRecalcul));
+  assert.throws(() => G.apiRecalculer(BOSSET), /Réservé/);
+});
+
 test('un tableur par garde : ses mois, ses remplacements, rien des autres', () => {
   G.creerTableursGarde();
   const gardesSh = ss.getSheetByName('Gardes');

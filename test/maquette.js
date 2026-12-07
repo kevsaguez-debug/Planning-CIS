@@ -161,17 +161,17 @@ function creerContexte(ss) {
       BorderStyle: { SOLID: 'SOLID', SOLID_MEDIUM: 'SOLID_MEDIUM', SOLID_THICK: 'SOLID_THICK', DOTTED: 'DOTTED', DASHED: 'DASHED' }, ProtectionType: { SHEET: 'SHEET', RANGE: 'RANGE' },
     },
     PropertiesService: {
-      getScriptProperties: () => ({ getProperty: k => (k in props ? props[k] : null), setProperty: (k, v) => { props[k] = String(v); } }),
+      getScriptProperties: () => ({ getProperty: k => (k in props ? props[k] : null), setProperty: (k, v) => { props[k] = String(v); }, deleteProperty: k => { delete props[k]; } }),
       getDocumentProperties: () => ({ getProperty: k => (k in docProps ? docProps[k] : null), setProperty: (k, v) => { docProps[k] = String(v); } }),
     },
-    LockService: { getDocumentLock: () => ({ tryLock: () => true, releaseLock() {} }) },
+    LockService: { getDocumentLock: () => ({ tryLock: () => !ctx.__occupe, releaseLock() {} }), getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
     Session: { getEffectiveUser: () => ({ getEmail: () => 'proprio@example.com' }) },
     MailApp: { sendEmail: m => mails.push(m) },
     DriveApp: {
       getFileById: id => ({ getParents: () => ({ hasNext: () => false }), moveTo() {}, setSharing(a, p) { ctx.__partages[id] = a + ':' + p; } }),
       Access: { ANYONE_WITH_LINK: 'ANYONE_WITH_LINK' }, Permission: { VIEW: 'VIEW' },
     },
-    ScriptApp: { getProjectTriggers: () => [], deleteTrigger() {}, newTrigger: () => chainable({}), getService: () => ({ getUrl: () => 'https://script.google.com/macros/s/TEST/exec' }) },
+    ScriptApp: { getProjectTriggers: () => ctx.__declencheurs.map(n => ({ getHandlerFunction: () => n })), deleteTrigger(t) { ctx.__declencheurs.splice(ctx.__declencheurs.indexOf(t.getHandlerFunction()), 1); }, newTrigger: n => chainable({ create() { if (n === 'repriseRecalcul') ctx.__declencheurs.push(n); } }), getService: () => ({ getUrl: () => 'https://script.google.com/macros/s/TEST/exec' }) },
     Utilities: {
       formatDate, getUuid: () => require('crypto').randomUUID(),
       newBlob: t => ({ getBytes: () => Buffer.from(String(t), 'utf8') }),
@@ -181,7 +181,7 @@ function creerContexte(ss) {
       XFrameOptionsMode: { ALLOWALL: 1 },
     },
     ContentService: { createTextOutput: t => chainable({ texte: t }), MimeType: { ICAL: 'ical' } },
-    __mails: mails, __props: props, __dialogues: [], __autres: {}, __partages: {},
+    __mails: mails, __props: props, __dialogues: [], __autres: {}, __partages: {}, __declencheurs: [], __occupe: false,
   };
   vm.createContext(ctx);
   ['Code.gs', 'Init.gs', 'AppliServeur.gs'].forEach(f => {
