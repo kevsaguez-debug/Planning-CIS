@@ -34,6 +34,16 @@ test('lecture des données', () => {
   assert.strictEqual(d.calendrier.filter(x => x.garde === '1').length, 86);
 });
 
+test('calendrier conforme au planning officiel 2027 (chaque jour a une seule garde)', () => {
+  const n = g => d.calendrier.filter(x => x.garde === g && x.cle < '2028').length;
+  eqJ(['1', '2', '3', '4'].map(n), [86, 94, 92, 93]);
+  const jours = d.calendrier.filter(x => x.cle < '2028').map(x => x.cle);
+  assert.strictEqual(new Set(jours).size, 365, 'chaque jour de 2027 une seule fois');
+  const g = k => d.calendrier.find(x => x.cle === k).garde;
+  eqJ(['2027-01-01', '2027-05-08', '2027-11-11', '2027-12-01', '2027-12-25', '2028-01-01'].map(g), ['1', '3', '4', '3', '3', '2']);
+  assert.strictEqual(d.calendrier.filter(x => x.ferie).length, 11); // 10 en 2027 + 1er janvier 2028 (Pentecôte = SPP, en note)
+});
+
 test('génération de toute l\'année', () => {
   G.genererTout();
   const mois = ss.getSheets().map(s => s.getName()).filter(n => /\d{4}$/.test(n));
