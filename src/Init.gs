@@ -196,8 +196,8 @@ function initParametres(ss) {
     ['Clé (ne pas modifier)', 'Valeur', 'Explication'],
     ['Centre', 'CIS Pont-de-Veyle', 'affiché dans l\'appli et en titre des mois'],
     ['Année', INIT.annee, ''],
-    ['Super admin', 'SAGUEZ Kevin', 'voit et gère les 4 gardes dans l\'appli'],
-    ['E-mail du super admin', 'kevsaguez@gmail.com', 'reçoit les modifications d\'effectif faites par les chefs'],
+    ['Super admin', 'SAGUEZ Kevin', 'voit et gère les 4 gardes dans l\'appli. Plusieurs : séparer les noms par des virgules'],
+    ['E-mail du super admin', 'kevsaguez@gmail.com', 'reçoit les modifications d\'effectif faites par les chefs. Plusieurs : séparer par des virgules'],
     ['Copie de toutes les notifications au super admin', 'Non', 'Oui = reçoit aussi les absences de toutes les gardes'],
     ['Adresse de l\'appli', '', 'à coller après le déploiement (se termine par /exec)'],
     ['Adresse de la page d\'accueil', 'https://kevsaguez-debug.github.io/Gestion_Garde/', 'page avec l\'icône : les liens personnels l\'utilisent'],
@@ -381,6 +381,8 @@ function initRemplacements(ss) {
   sh.setColumnWidth(1, 210); sh.setColumnWidth(2, 55); sh.setColumnWidth(3, 85); sh.setColumnWidths(4, 2, 200); sh.setColumnWidths(6, 2, 75);
   sh.setColumnWidth(8, 200); sh.setColumnWidth(9, 320); sh.setColumnWidth(10, 170);
   sh.getRange(1, 1).setNote('Une ligne par absence. Le plus simple : passer par l\'appli. La garde se remplit toute seule d\'après la date.');
+  sh.getRange(2, COL_REMP.validation, n, 1).setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(['Validé', 'Refusé'], true).setAllowInvalid(false).build());
+  sh.getRange(1, COL_REMP.validation).setNote('Renforts (Absent = « ' + RENFORT + ' ») : le chef ou l\'adjoint met Validé ou Refusé (ou le fait dans l\'appli). Vide = en attente.');
   sh.getRange(1, COL_REMP.verif).setNote('Rempli par le script : ✅ OK, ⚠ alerte, ⛔ non remplacé. Ne pas écrire dans cette colonne.');
 }
 
@@ -416,7 +418,7 @@ function initNotice(ss) {
   const T = 'titre', S = 'section', X = 'texte';
   const lignes = [
     [T, '🚒 Planning CIS Pont-de-Veyle'],
-    [X, 'Le plus simple : l\'appli, avec ton lien personnel. Ce tableur reste la référence et se met à jour tout seul.'],
+    [X, 'Ce tableur contient toutes les gardes : il est réservé au(x) super admin(s). Chefs, adjoints et pompiers utilisent l\'appli (lien personnel), où chacun ne voit que le planning de sa garde.'],
     [S, 'Je ne peux pas assurer une garde'],
     [X, 'Appli › « Je ne peux pas assurer une garde » : choisis la garde, le remplaçant (compétence égale en haut), valide.'],
     [S, 'Dans le tableur (onglet « Remplacements »)'],
@@ -424,6 +426,8 @@ function initNotice(ss) {
     [X, '✅ OK · ⚠ compétence ou date à vérifier · ⛔ pas encore remplacé.'],
     [S, 'Chefs de garde et adjoints'],
     [X, 'Appli › « Mon équipe » : compétences, permis, fonction, nouvelle recrue, changement de garde, départ, trinômes datés, stagiaire par défaut, e-mails. Tout est noté dans « Historique ».'],
+    [S, 'Renforts (garde à 8 : une place libre)'],
+    [X, 'Appli › « Renforts » : chacun voit les places libres de toutes les gardes (date, heure, place), sans les noms, et peut se proposer. Le chef ou l\'adjoint valide dans son Tableau de bord : le renfort prend la place et compte dans l\'armement. Il peut aussi ajouter directement quelqu\'un.\nDans « Remplacements » : Absent = « ' + RENFORT + ' », colonne Validation = Validé / Refusé.'],
     [S, 'À savoir'],
     [X, '• N\'écris jamais dans les onglets des mois : ils sont recalculés.\n• Erreur dans Remplacements ? Corrige la ligne ou efface-la entièrement.'],
   ];
@@ -632,7 +636,7 @@ function importerAncienneGarde2() {
       const k = cleDate(x[0], tz);
       if (!k || deja[[k, x[1], cleNom(x[2])].join('|')]) return;
       lignes.push([libelleDate(k, feries[k] || '', '2'), '2', x[1], x[2], x[3], x[4], x[5],
-        (x[6] ? x[6] + ' · ' : '') + 'repris de l\'ancien fichier garde 2', '', x[8] || '']);
+        (x[6] ? x[6] + ' · ' : '') + 'repris de l\'ancien fichier garde 2', '', x[8] || '', '']);
     });
     if (lignes.length) sh.getRange(sh.getLastRow() + 1, 1, lignes.length, ENTETE_REMP.length).setNumberFormat('@').setValues(lignes);
     msg.push(lignes.length + ' remplacement(s) repris');

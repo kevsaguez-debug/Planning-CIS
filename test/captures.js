@@ -13,12 +13,17 @@ const G = creerContexte(ss);
 G.initialiser();
 ss.getSheetByName('Paramètres').v.forEach(r => { if (r[0] === 'Adresse de l\'appli') r[1] = 'https://script.google.com/macros/s/TEST/exec'; });
 G.genererTout();
-G.enregistrerJetons_({ kev: 'SAGUEZ Kevin', eric: 'GIGANTE Eric', boyat: 'BOYAT Fabien' });
+G.enregistrerJetons_({ kev: 'SAGUEZ Kevin', eric: 'GIGANTE Eric', boyat: 'BOYAT Fabien', lamiral: 'LAMIRAL Frédéric', bosset: 'BOSSET Cyril' });
 // un peu de vie : une absence non remplacée et un remplacement
 const gs = G.apiGardesADeclarer('boyat', false);
 G.apiDeclarer('boyat', { id: gs[0].id, remplacant: 'LAMIRAL Frédéric' });
 const g1 = G.apiGardesADeclarer('kev', true, '1');
 G.apiDeclarer('kev', { id: g1[1].id, absent: 'BOSSET Cyril', remplacant: '' });
+// un renfort proposé sur la garde 2 (en attente) et un validé
+const besoins = G.apiRenforts('lamiral').besoins.filter(b => b.garde === '2');
+G.apiProposerRenfort('lamiral', besoins[0].id, null);
+G.apiProposerRenfort('bosset', G.apiRenforts('bosset').besoins.filter(b => b.garde === '2')[1].id, null);
+G.apiValiderRenfort('eric', G.apiTableauBord('eric', '2').renforts.find(r => r.nom === 'BOSSET Cyril').ligne, true);
 
 const html = fs.readFileSync(path.join(__dirname, '..', 'src', 'Appli.html'), 'utf8');
 
@@ -66,6 +71,15 @@ const html = fs.readFileSync(path.join(__dirname, '..', 'src', 'Appli.html'), 'u
   await page.evaluate(() => equipe('1', 'journal')); await shot('11-journal');
   await ouvrir('eric');
   await shot('12-accueil-eric');
+  await page.evaluate(() => tableau('2')); await shot('14-tableau-renfort-a-valider', true);
+  await page.evaluate(() => renforts()); await shot('15-renforts-chef', true);
+  await ouvrir('lamiral');
+  await shot('16-accueil-lamiral');
+  await page.evaluate(() => renforts()); await shot('17-renforts-pompier', true);
+  await ouvrir('bosset');
+  await shot('18-accueil-membre');
+  await page.evaluate(() => planningMois(null, '2027-01')); await shot('19-planning-mois', true);
+  await page.evaluate(() => etat('2027-01-09', '2')); await shot('20-etat-garde-renfort');
   await ouvrir('boyat');
   await clic('Je ne peux pas assurer'); await page.waitForTimeout(300);
   await page.locator('.carte.garde').nth(1).click(); await shot('13-declarer', true);

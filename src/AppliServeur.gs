@@ -72,7 +72,7 @@ function membresAppli_(d) {
   const out = [];
   const vus = {};
   const add = function (n, g) { if (n && !vus[cleNom(n)]) { vus[cleNom(n)] = true; out.push({ nom: nettoyer(n), garde: g }); } };
-  add(d.superAdmin, '');
+  d.superAdmins.forEach(function (n) { add(n, ''); });
   gardesActives(d).forEach(function (g) {
     add(d.gardes[g].chef, g); add(d.gardes[g].adjoint, g);
     (d.trinomes[g] || []).forEach(function (v) { v.liste.forEach(function (t) { t.membres.forEach(function (n) { add(n, g); }); }); });
@@ -133,7 +133,7 @@ function contexte_(jeton) {
   evaluerCouverture(planning, d);
   const personne = d.personnes[cleNom(nom)] || null;
   if (personne && /^parti/i.test(personne.garde)) throw new Error('Ce lien n\'est plus actif.');
-  const superAdmin = !!d.superAdmin && cleNom(nom) === cleNom(d.superAdmin);
+  const superAdmin = d.superAdmins.some(function (n) { return cleNom(n) === cleNom(nom); });
   const actives = gardesActives(d);
   const gere = superAdmin ? GARDES_IDS.slice() : GARDES_IDS.filter(function (g) {
     return cleNom(d.gardes[g].chef) === cleNom(nom) || cleNom(d.gardes[g].adjoint) === cleNom(nom);
@@ -141,9 +141,11 @@ function contexte_(jeton) {
   const maGarde = personne && /^[1-4]$/.test(personne.garde) ? personne.garde : '';
   const chefDe = GARDES_IDS.filter(function (g) { return cleNom(d.gardes[g].chef) === cleNom(nom); })[0];
   const adjointDe = GARDES_IDS.filter(function (g) { return cleNom(d.gardes[g].adjoint) === cleNom(nom); })[0];
-  const gardeDefaut = actives.indexOf(maGarde) >= 0 ? maGarde : (gere.filter(function (g) { return actives.indexOf(g) >= 0; })[0] || actives[0] || '1');
+  // Cloisonnement : chacun ne voit que le planning de sa garde (et de celles qu'il gère) ; le super admin voit tout.
+  const visibles = superAdmin ? actives.slice() : actives.filter(function (g) { return g === maGarde || gere.indexOf(g) >= 0; });
+  const gardeDefaut = visibles.indexOf(maGarde) >= 0 ? maGarde : (visibles[0] || '');
   return { ss: ss, d: d, planning: planning, nom: nom, personne: personne, superAdmin: superAdmin, gere: gere,
-    maGarde: maGarde, gardeDefaut: gardeDefaut, actives: actives,
+    maGarde: maGarde, gardeDefaut: gardeDefaut, actives: actives, visibles: visibles,
     role: superAdmin ? 'superadmin' : chefDe ? 'chef' : adjointDe ? 'adjoint' : 'membre',
     roleTxt: superAdmin ? 'Super admin' : chefDe ? 'Chef de la garde ' + chefDe : adjointDe ? 'Adjoint de la garde ' + adjointDe : '',
     aujourdhui: auj };
@@ -155,8 +157,15 @@ function exigerGestion_(ctx, g) {
 }
 function gardeValide_(ctx, g) {
   g = String(g || '');
-  return GARDES_IDS.indexOf(g) >= 0 ? g : ctx.gardeDefaut;
+  return GARDES_IDS.indexOf(g) >= 0 ? g : (ctx.gardeDefaut || ctx.gere[0] || '1');
 }
+/** A-t-on un rôle (titulaire, remplaçant, renfort) dans cette garde ce jour-là ? */
+function aUnRole_(ctx, garde, cle) {
+  return ctx.planning.creneaux.some(function (c) { return c.garde === garde && c.cle === cle && rolesDe_(c, ctx.nom).length; });
+}
+function infosVisibles_(ctx) { return ctx.visibles.map(function (g) { return infoGarde_(ctx.d, g); }); }
+/** Lien vers le tableur (toutes les gardes) : réservé aux super admins. */
+function urlTableur_(ctx) { return ctx.superAdmin ? ctx.ss.getUrl() : ''; }
 
 /** Rôles tenus par « nom » sur un créneau (après remplacements). */
 function rolesDe_(c, nom) {
@@ -245,18 +254,66 @@ function apiAccueil(jeton) {
     trinome: ctx.maGarde ? trinomeDe_(ctx.d, ctx.maGarde, ctx.nom, ctx.aujourdhui) : '',
     role: ctx.role, roleTxt: ctx.roleTxt, superAdmin: ctx.superAdmin,
     gere: ctx.gere, gardeDefaut: ctx.gardeDefaut,
-    actives: ctx.actives.map(function (g) { return infoGarde_(ctx.d, g); }),
+    actives: infosVisibles_(ctx),
     gardes: gardesDeclarables_(ctx, ctx.nom).slice(0, 6),
-    urlPlanning: ctx.ss.getUrl(), urlAgenda: urlAgenda_(ctx.d, jeton),
+    urlPlanning: urlTableur_(ctx), urlAgenda: urlAgenda_(ctx.d, jeton),
+    nbBesoins: peutRenforcer_(ctx.d, ctx.nom) ? besoinsRenfort_(ctx, ctx.nom).filter(function (b) { return ctx.gere.indexOf(b.garde) < 0; }).length : 0,
+    nbAValider: renfortsAValider_(ctx, null).length,
   };
 }
 
-/** État de la garde d'un jour (tous les créneaux de ce jour pour cette garde). */
+/** Détail d'un créneau pour l'appli : blocs (posté, AST 1-3, stagiaire) avec places libres et renforts. */
+function detailCreneau_(c) {
+  const blocs = [];
+  const bloc = function (code, titre, sous) {
+    const lignes = [];
+    c.positions.filter(function (p) { return p.role === code; }).forEach(function (p) {
+      if (code === 'STAG') {
+        p.segments.forEach(function (s) { if (s.nom) lignes.push({ texte: s.nom, etat: cleNom(s.nom) === cleNom(p.titulaire) ? 'normal' : 'remplace', detail: (s.d > c.debut || s.f < c.fin) ? hh(s.d) + ' – ' + hh(s.f) : '' }); });
+        return;
+      }
+      if (p.renfort) { const s = p.segments[0]; lignes.push({ texte: s.nom, etat: 'renfort', detail: 'renfort' + ((s.d > c.debut || s.f < c.fin) ? ' ' + hh(s.d) + ' – ' + hh(s.f) : '') }); return; }
+      if (p.segments.length === 1) {
+        const s = p.segments[0];
+        if (!s.nom) lignes.push({ texte: p.titulaire, etat: 'absent', detail: 'non remplacé' });
+        else lignes.push({ texte: s.nom, etat: cleNom(s.nom) === cleNom(p.titulaire) ? 'normal' : 'remplace', detail: cleNom(s.nom) === cleNom(p.titulaire) ? '' : (s.echange ? 'échange avec ' : 'remplace ') + nomCourt(p.titulaire) });
+      } else {
+        lignes.push({ etat: p.segments.some(function (s) { return !s.nom; }) ? 'absent' : 'partiel', sous: p.segments.map(function (s) {
+          return { texte: s.nom || (p.titulaire + ' · non remplacé'), detail: hh(s.d) + ' – ' + hh(s.f) };
+        }) });
+      }
+    });
+    if (code !== 'STAG') {
+      (c.propositions || []).filter(function (x) { return x.role === code; }).forEach(function (x) { lignes.push({ texte: x.nom, etat: 'propose', detail: 'renfort proposé, à valider' }); });
+      const libres = 3 - c.positions.filter(function (p) { return p.role === code; }).length - (c.propositions || []).filter(function (x) { return x.role === code; }).length;
+      for (let i = 0; i < libres; i++) lignes.push({ texte: 'Place libre', etat: 'libre', detail: '' });
+    }
+    if (code === 'STAG') c.renforts.forEach(function (x) { lignes.push({ texte: x.nom, etat: 'normal', detail: (x.d > c.debut || x.f < c.fin) ? hh(x.d) + ' – ' + hh(x.f) : 'en plus' }); });
+    if (lignes.length || code === 'STAG') blocs.push({ code: code, titre: titre, sous: sous, lignes: lignes });
+  };
+  if (c.poste !== null) bloc('POSTE', 'GARDE POSTÉE', 'VSAV 4 min');
+  bloc('AST1', 'AST 1', 'FPTSR');
+  bloc('AST2', 'AST 2', 'FPTSR');
+  if (c.poste === null) bloc('AST3', 'AST 3', 'VSAV ou EPC');
+  bloc('STAG', 'STAGIAIRE', '');
+  return { type: c.type, onglet: LIB_TYPE[c.type] + ' · ' + hh(c.debut) + ' – ' + hh(c.fin), blocs: blocs, engins: enginsDe_(c) };
+}
+
+/** État de la garde d'un jour. Cloisonné : sa garde (ou une garde où l'on est de service ce jour-là). */
 function apiEtat(jeton, cle, garde) {
   const ctx = contexte_(jeton);
   garde = gardeValide_(ctx, garde);
+  const visible = ctx.visibles.indexOf(garde) >= 0;
+  if (!visible && !(cle && aUnRole_(ctx, garde, cle))) {
+    if (!ctx.gardeDefaut) throw new Error('Tu n\'es rattaché à aucune garde active.');
+    garde = ctx.gardeDefaut;
+  }
+  const libre = ctx.visibles.indexOf(garde) >= 0;
   const jours = [];
-  ctx.planning.creneaux.forEach(function (c) { if (c.garde === garde && jours.indexOf(c.cle) < 0) jours.push(c.cle); });
+  ctx.planning.creneaux.forEach(function (c) {
+    if (c.garde !== garde || jours.indexOf(c.cle) >= 0) return;
+    if (libre || rolesDe_(c, ctx.nom).length) jours.push(c.cle);
+  });
   jours.sort();
   if (!jours.length) throw new Error('Pas de planning pour la garde ' + garde + '.');
   if (!cle || jours.indexOf(cle) < 0) cle = jours.filter(function (k) { return k >= ajouterJours(ctx.aujourdhui, -1); })[0] || jours[jours.length - 1];
@@ -266,39 +323,41 @@ function apiEtat(jeton, cle, garde) {
   const nomJour = JOURS[j].charAt(0).toUpperCase() + JOURS[j].slice(1);
   return {
     cle: cle, garde: garde, couleur: ctx.d.gardes[garde].couleur, precedent: i > 0 ? jours[i - 1] : null, suivant: i < jours.length - 1 ? jours[i + 1] : null,
-    actives: ctx.actives.map(function (g) { return infoGarde_(ctx.d, g); }),
+    actives: infosVisibles_(ctx),
     titre: nomJour + ' ' + Number(cle.slice(8, 10)) + ' ' + MOIS[Number(cle.slice(5, 7)) - 1].toLowerCase(),
     sousTitre: 'Garde ' + garde + ' · ' + (crs[0] && crs[0].ferie ? crs[0].ferie : crs.some(function (c) { return c.weekend; }) ? 'week-end' : 'nuit'),
-    creneaux: crs.map(function (c) {
-      const blocs = [];
-      const bloc = function (code, titre, sous) {
-        const lignes = [];
-        c.positions.filter(function (p) { return p.role === code; }).forEach(function (p) {
-          if (code === 'STAG') {
-            p.segments.forEach(function (s) { if (s.nom) lignes.push({ texte: s.nom, etat: cleNom(s.nom) === cleNom(p.titulaire) ? 'normal' : 'remplace', detail: (s.d > c.debut || s.f < c.fin) ? hh(s.d) + ' – ' + hh(s.f) : '' }); });
-            return;
-          }
-          if (p.segments.length === 1) {
-            const s = p.segments[0];
-            if (!s.nom) lignes.push({ texte: p.titulaire, etat: 'absent', detail: 'non remplacé' });
-            else lignes.push({ texte: s.nom, etat: cleNom(s.nom) === cleNom(p.titulaire) ? 'normal' : 'remplace', detail: cleNom(s.nom) === cleNom(p.titulaire) ? '' : (s.echange ? 'échange avec ' : 'remplace ') + nomCourt(p.titulaire) });
-          } else {
-            lignes.push({ etat: p.segments.some(function (s) { return !s.nom; }) ? 'absent' : 'partiel', sous: p.segments.map(function (s) {
-              return { texte: s.nom || (p.titulaire + ' · non remplacé'), detail: hh(s.d) + ' – ' + hh(s.f) };
-            }) });
-          }
-        });
-        if (code === 'STAG') c.renforts.forEach(function (x) { lignes.push({ texte: x.nom, etat: 'normal', detail: (x.d > c.debut || x.f < c.fin) ? hh(x.d) + ' – ' + hh(x.f) : 'en plus' }); });
-        if (lignes.length || code === 'STAG') blocs.push({ code: code, titre: titre, sous: sous, lignes: lignes });
-      };
-      if (c.poste !== null) bloc('POSTE', 'GARDE POSTÉE', 'VSAV 4 min');
-      bloc('AST1', 'AST 1', 'FPTSR');
-      bloc('AST2', 'AST 2', 'FPTSR');
-      if (c.poste === null) bloc('AST3', 'AST 3', 'VSAV ou EPC');
-      bloc('STAG', 'STAGIAIRE', '');
-      return { onglet: LIB_TYPE[c.type] + ' · ' + hh(c.debut) + ' – ' + hh(c.fin), blocs: blocs, engins: enginsDe_(c) };
-    }),
+    creneaux: crs.map(detailCreneau_),
   };
+}
+
+/** Planning d'un mois pour une garde visible (sa garde, ou toutes pour le super admin). */
+function apiPlanningMois(jeton, garde, mois) {
+  const ctx = contexte_(jeton);
+  garde = gardeValide_(ctx, garde);
+  if (ctx.visibles.indexOf(garde) < 0) {
+    if (!ctx.gardeDefaut) throw new Error('Tu n\'es rattaché à aucune garde active.');
+    garde = ctx.gardeDefaut;
+  }
+  const crs = ctx.planning.creneaux.filter(function (c) { return c.garde === garde; });
+  const lesMois = [];
+  crs.forEach(function (c) { if (lesMois.indexOf(c.cle.slice(0, 7)) < 0) lesMois.push(c.cle.slice(0, 7)); });
+  lesMois.sort();
+  if (!lesMois.length) throw new Error('Pas de planning pour la garde ' + garde + '.');
+  if (lesMois.indexOf(mois) < 0) mois = lesMois.filter(function (m) { return m >= ctx.aujourdhui.slice(0, 7); })[0] || lesMois[lesMois.length - 1];
+  const i = lesMois.indexOf(mois);
+  const jours = [];
+  crs.filter(function (c) { return c.cle.slice(0, 7) === mois; }).forEach(function (c) {
+    let j = jours[jours.length - 1];
+    if (!j || j.cle !== c.cle) {
+      const js = jourSemaine(c.cle);
+      j = { cle: c.cle, titre: JOURS_COURTS[js] + ' ' + c.cle.slice(8, 10) + '/' + c.cle.slice(5, 7), ferie: c.ferie || '', passe: c.cle < ctx.aujourdhui, creneaux: [] };
+      jours.push(j);
+    }
+    j.creneaux.push(detailCreneau_(c));
+  });
+  return { garde: garde, couleur: ctx.d.gardes[garde].couleur, mois: mois, libelle: MOIS[Number(mois.slice(5, 7)) - 1] + ' ' + mois.slice(0, 4),
+    precedent: i > 0 ? lesMois[i - 1] : null, suivant: i < lesMois.length - 1 ? lesMois[i + 1] : null,
+    actives: infosVisibles_(ctx), jours: jours, urlPlanning: urlTableur_(ctx) };
 }
 
 /** Gardes que je peux déclarer (les miennes, ou toutes celles d'une garde que je gère en mode « pour quelqu'un »). */
@@ -383,7 +442,7 @@ function apiDeclarer(jeton, data) {
     sh.getRange(ligne, 1, 1, ENTETE_REMP.length).setNumberFormat('@').setValues([[
       libelleDate(g.cle, ferie, g.garde), g.garde, g.nature, absent, remplacant,
       partiel ? fmt(data.debut) : '', partiel ? fmt(data.fin) : '',
-      'via appli · ' + Utilities.formatDate(new Date(), ctx.d.tz, 'dd/MM HH:mm'), '', ctx.nom,
+      'via appli · ' + Utilities.formatDate(new Date(), ctx.d.tz, 'dd/MM HH:mm'), '', ctx.nom, '',
     ]]);
     genererSansVerrou(ctx.ss, [g.cle.slice(0, 7)].concat(g.creneaux.map(function (c) { return c.mois; })));
 
@@ -414,10 +473,10 @@ function apiMesDeclarations(jeton) {
   const out = [];
   ctx.d.remplacements.forEach(function (r) {
     if (!r.cle || r.cle < ctx.aujourdhui) return;
-    const moi = cleNom(r.par) === cleNom(ctx.nom) || cleNom(r.titulaire) === cleNom(ctx.nom);
+    const moi = cleNom(r.par) === cleNom(ctx.nom) || cleNom(r.titulaire) === cleNom(ctx.nom) || (r.renfort && cleNom(r.remplacant) === cleNom(ctx.nom));
     if (!moi && !peutGerer_(ctx, r.garde)) return;
     out.push({ ligne: r.ligne, cle: r.cle, garde: r.garde, date: libelleDate(r.cle, '', r.garde), creneau: LIB_TYPE[r.creneau] || '',
-      absent: r.titulaire || 'Stagiaire en plus', remplacant: r.remplacant,
+      absent: libelleAbsent_(r), remplacant: r.remplacant, renfort: !!r.renfort,
       horaire: r.de !== null ? hh(r.de) + ' – ' + hh(r.a) : '', statut: r.statut.join(' · '), moi: moi });
   });
   // statuts : recalculés par contexte_ (appliquerRemplacements a rempli r.statut)
@@ -432,11 +491,12 @@ function apiAnnuler(jeton, ligne, cle, absent) {
     const ctx = contexte_(jeton);
     const sh = feuille(ctx.ss, ONGLET.REMP);
     const r = ctx.d.remplacements.filter(function (x) { return x.ligne === ligne; })[0];
-    if (!r || r.cle !== cle || cleNom(r.titulaire || 'Stagiaire en plus') !== cleNom(absent)) throw new Error('Cette déclaration a changé entre-temps, recharge la page.');
-    const moi = cleNom(r.par) === cleNom(ctx.nom) || cleNom(r.titulaire) === cleNom(ctx.nom);
+    if (!r || r.cle !== cle || cleNom(libelleAbsent_(r)) !== cleNom(absent)) throw new Error('Cette déclaration a changé entre-temps, recharge la page.');
+    const moi = cleNom(r.par) === cleNom(ctx.nom) || cleNom(r.titulaire) === cleNom(ctx.nom) || (r.renfort && cleNom(r.remplacant) === cleNom(ctx.nom));
     if (!moi && !peutGerer_(ctx, r.garde)) throw new Error('Tu ne peux annuler que tes propres déclarations.');
     sh.deleteRow(ligne);
     genererSansVerrou(ctx.ss, [cle.slice(0, 7), ajouterJours(cle, 2).slice(0, 7)]);
+    if (r.renfort) return { ok: true };
     notifier_(ctx, r.garde, '[Garde ' + r.garde + '] Annulation : ' + nomCourt(r.titulaire || 'stagiaire') + ' reprend sa garde du ' + libelleDate(cle, '', '').replace(/^\S+ /, ''),
       '<p><b>' + echapper_(r.titulaire || 'Stagiaire') + '</b> reprend sa garde (' + echapper_(libelleDate(cle, '', r.garde)) + ', ' + echapper_(LIB_TYPE[r.creneau] || '') + ').</p><p style="color:#777">Annulé par ' + echapper_(ctx.nom) + '.</p>');
     return { ok: true };
@@ -478,12 +538,165 @@ function apiTableauBord(jeton, garde) {
     if (!r.cle || r.garde !== garde) continue;
     if (r.cle.slice(0, 7) === moisCourant) nbMois++;
     if (dernieres.length < 6) dernieres.push({
-      texte: (r.titulaire ? nomCourt(r.titulaire) : 'Stagiaire en plus') + (r.remplacant ? (r.echange ? ' ↔ ' : ' → ') + nomCourt(r.remplacant) : ' · non remplacé'),
+      texte: r.renfort ? '➕ Renfort ' + nomCourt(r.remplacant) + (r.validation === 'Validé' ? '' : r.validation === 'Refusé' ? ' · refusé' : ' · à valider')
+        : (r.titulaire ? nomCourt(r.titulaire) : 'Stagiaire en plus') + (r.remplacant ? (r.echange ? ' ↔ ' : ' → ') + nomCourt(r.remplacant) : ' · non remplacé'),
       quand: JOURS_COURTS[jourSemaine(r.cle)] + ' ' + r.cle.slice(8, 10) + '/' + r.cle.slice(5, 7) + ' · ' + String(LIB_TYPE[r.creneau] || '').toLowerCase(),
     });
   }
   return { garde: garde, couleur: ctx.d.gardes[garde].couleur, gere: ctx.gere.filter(function (g) { return ctx.actives.indexOf(g) >= 0; }),
-    nonRemplaces: nonRemplaces, sousArmes: sousArmes, nbMois: nbMois, aTraiter: aTraiter.slice(0, 12), dernieres: dernieres, urlPlanning: ctx.ss.getUrl() };
+    nonRemplaces: nonRemplaces, sousArmes: sousArmes, nbMois: nbMois, aTraiter: aTraiter.slice(0, 12), dernieres: dernieres, urlPlanning: urlTableur_(ctx),
+    renforts: renfortsAValider_(ctx, garde) };
+}
+
+// ======================= API : renforts ===========================
+//
+// Une garde à 8 a une place libre dans un trinôme. Un pompier de n'importe quelle garde peut s'y proposer
+// (« Renforts recherchés ») ; le chef ou l'adjoint valide d'un geste et la garde passe à 9.
+// Les autres gardes ne voient que le besoin (date, heure, place), jamais le planning nominatif.
+
+function libelleAbsent_(r) { return r.renfort ? 'Renfort (place libre)' : (r.titulaire || 'Stagiaire en plus'); }
+
+/** Peut se proposer en renfort : agent disponible, ni stagiaire, ni ISP. */
+function peutRenforcer_(d, nom) {
+  const p = d.personnes[cleNom(nom)];
+  return !!(p && p.disponible && !p.stagiaire && !/^ISP/i.test(p.grade));
+}
+
+/** Heures absolues d'un créneau (pour savoir si quelqu'un est déjà pris ailleurs à ce moment-là). */
+function bornesAbsolues_(cle, debut, fin) {
+  const j = Math.round(Date.UTC(Number(cle.slice(0, 4)), Number(cle.slice(5, 7)) - 1, Number(cle.slice(8, 10))) / 864e5);
+  return [j * 24 + debut, j * 24 + fin];
+}
+function estPris_(ctx, nom, cle, debut, fin) {
+  const b = bornesAbsolues_(cle, debut, fin);
+  return ctx.planning.creneaux.some(function (c) {
+    const x = bornesAbsolues_(c.cle, c.debut, c.fin);
+    if (x[1] <= b[0] || b[1] <= x[0]) return false;
+    return rolesDe_(c, nom).length || (c.propositions || []).some(function (p) { return cleNom(p.nom) === cleNom(nom); });
+  });
+}
+
+/** Besoins de renfort à venir (toutes gardes), regroupés comme les gardes déclarables. pourNom : ne garder que ceux où il est libre. */
+function besoinsRenfort_(ctx, pourNom, gardeFiltre) {
+  const fin = ajouterJours(ctx.aujourdhui, HORIZON_JOURS);
+  const groupes = {}, ordre = [];
+  ctx.planning.creneaux.forEach(function (c) {
+    if (c.cle < ctx.aujourdhui || c.cle > fin) return;
+    if (gardeFiltre && c.garde !== gardeFiltre) return;
+    const libres = placesLibres_(c).map(function (x) { return { role: x.role, n: x.n - (c.propositions || []).filter(function (p) { return p.role === x.role; }).length }; })
+      .filter(function (x) { return x.n > 0; });
+    if (!libres.length) return;
+    const nature = c.type === 'NUIT' ? 'Nuit' : 'Jour';
+    const id = c.garde + '|' + c.cle + '|' + nature;
+    if (!groupes[id]) { groupes[id] = { id: id, garde: c.garde, cle: c.cle, nature: nature, debut: c.debut, fin: c.fin, places: {}, manque: [], ferie: c.ferie, weekend: c.weekend }; ordre.push(id); }
+    const g = groupes[id];
+    g.debut = Math.min(g.debut, c.debut); g.fin = Math.max(g.fin, c.fin);
+    libres.forEach(function (x) { g.places[x.role] = Math.max(g.places[x.role] || 0, x.n); });
+    c.couverture.messages.forEach(function (m) { if (g.manque.indexOf(m) < 0) g.manque.push(m); });
+  });
+  return ordre.map(function (id) { return groupes[id]; }).filter(function (g) {
+    return !pourNom || !estPris_(ctx, pourNom, g.cle, g.debut, g.fin);
+  }).map(function (g) {
+    const j = jourSemaine(g.cle);
+    const LIB = { AST1: 'AST 1 (FPTSR)', AST2: 'AST 2 (FPTSR)', AST3: 'AST 3 (VSAV ou EPC)', POSTE: 'garde postée (VSAV)' };
+    return { id: g.id, garde: g.garde, couleur: ctx.d.gardes[g.garde].couleur, cle: g.cle,
+      jourCourt: JOURS_COURTS[j], jourNum: g.cle.slice(8, 10), mois: MOIS[Number(g.cle.slice(5, 7)) - 1].slice(0, 4).toLowerCase() + '.',
+      libelle: (g.nature === 'Nuit' ? (g.weekend ? 'Week-end · nuit' : 'Nuit') : (g.ferie ? 'Férié · jour' : 'Week-end · jour')),
+      ferie: g.ferie, horaire: hh(g.debut) + ' – ' + hh(g.fin),
+      places: Object.keys(g.places).map(function (r) { return g.places[r] + ' place' + (g.places[r] > 1 ? 's' : '') + ' en ' + LIB[r]; }).join(' · '),
+      manque: g.manque.join(' · ') };
+  });
+}
+
+/** Renforts proposés en attente de validation, pour les gardes que je gère (ou une seule). */
+function renfortsAValider_(ctx, garde) {
+  return ctx.d.remplacements.filter(function (r) {
+    return r.renfort && !r.validation && r.remplacant && r.cle && r.cle >= ctx.aujourdhui &&
+      (garde ? r.garde === garde : true) && peutGerer_(ctx, r.garde) && (ctx.gere.length > 0);
+  }).map(function (r) {
+    const p = ctx.d.personnes[cleNom(r.remplacant)];
+    return { ligne: r.ligne, cle: r.cle, garde: r.garde, nom: r.remplacant, info: personneInfo_(ctx.d, r.remplacant), comps: p ? resumeComps_(p) : '',
+      quand: JOURS_COURTS[jourSemaine(r.cle)] + ' ' + r.cle.slice(8, 10) + '/' + r.cle.slice(5, 7) + ' · ' + String(LIB_TYPE[r.creneau] || '').toLowerCase(),
+      statut: r.statut.join(' · ') };
+  });
+}
+
+/** Écran « Renforts recherchés » : besoins où je suis libre + mes propositions. */
+function apiRenforts(jeton) {
+  const ctx = contexte_(jeton);
+  const peut = peutRenforcer_(ctx.d, ctx.nom);
+  const miens = ctx.d.remplacements.filter(function (r) { return r.renfort && r.cle && r.cle >= ctx.aujourdhui && cleNom(r.remplacant) === cleNom(ctx.nom); })
+    .map(function (r) { return { ligne: r.ligne, cle: r.cle, garde: r.garde, date: libelleDate(r.cle, '', r.garde), creneau: LIB_TYPE[r.creneau] || '',
+      etat: r.validation === 'Validé' ? 'valide' : r.validation === 'Refusé' ? 'refuse' : 'attente', statut: r.statut.join(' · ') }; });
+  const gere = ctx.gere.filter(function (g) { return ctx.actives.indexOf(g) >= 0; });
+  let besoinsGarde = [];
+  gere.forEach(function (g) { besoinsGarde = besoinsGarde.concat(besoinsRenfort_(ctx, null, g)); });
+  besoinsGarde.sort(function (a, b) { return a.cle < b.cle ? -1 : a.cle > b.cle ? 1 : 0; });
+  // dans « Où je peux aider », pas les besoins de ma propre garde déjà listés au-dessus
+  const besoins = peut ? besoinsRenfort_(ctx, ctx.nom).filter(function (b) { return gere.indexOf(b.garde) < 0; }) : [];
+  return { peut: peut, besoins: besoins, miens: miens, gere: gere, besoinsGarde: besoinsGarde.slice(0, 40) };
+}
+
+/** Pompiers libres pour un besoin (le chef ajoute directement quelqu'un qu'il a eu au téléphone). */
+function apiCandidatsRenfort(jeton, id) {
+  const ctx = contexte_(jeton);
+  const g = trouverGarde_(ctx, id);
+  exigerGestion_(ctx, g.garde);
+  return Object.keys(ctx.d.personnes).sort().map(function (k) { return ctx.d.personnes[k]; }).filter(function (p) {
+    return peutRenforcer_(ctx.d, p.nom) && !estPris_(ctx, p.nom, g.cle, g.debut, g.fin);
+  }).map(function (p) { return { nom: p.nom, info: personneInfo_(ctx.d, p.nom), comps: resumeComps_(p) }; });
+}
+
+/** Se proposer en renfort (ou, pour un chef de cette garde, ajouter quelqu'un : validé d'office). */
+function apiProposerRenfort(jeton, id, pour) {
+  const lock = LockService.getDocumentLock();
+  if (!lock.tryLock(25000)) throw new Error('Le planning est occupé, réessaie dans quelques secondes.');
+  try {
+    const ctx = contexte_(jeton);
+    const g = trouverGarde_(ctx, id);
+    const parChef = !!pour && peutGerer_(ctx, g.garde);
+    if (pour && !parChef) throw new Error('Seuls le chef et l\'adjoint de la garde ' + g.garde + ' peuvent ajouter quelqu\'un.');
+    const nom = parChef ? nettoyer(pour) : ctx.nom;
+    const p = ctx.d.personnes[cleNom(nom)];
+    if (!p) throw new Error(nom + ' n\'est pas dans l\'effectif.');
+    if (!peutRenforcer_(ctx.d, nom)) throw new Error(nom + ' ne peut pas être renfort (stagiaire, ISP ou indisponible).');
+    if (!besoinsRenfort_(ctx, null, g.garde).some(function (b) { return b.id === id; })) throw new Error('Il n\'y a plus de place libre sur cette garde.');
+    if (estPris_(ctx, nom, g.cle, g.debut, g.fin)) throw new Error(nom + ' est déjà de service (ou proposé) à ce moment-là.');
+    const ferie = (ctx.d.calendrier.filter(function (x) { return x.cle === g.cle && x.garde === g.garde; })[0] || {}).ferie || '';
+    const sh = feuille(ctx.ss, ONGLET.REMP);
+    const ligne = Math.max(sh.getLastRow(), 1) + 1;
+    sh.getRange(ligne, 1, 1, ENTETE_REMP.length).setNumberFormat('@').setValues([[
+      libelleDate(g.cle, ferie, g.garde), g.garde, g.nature, RENFORT, nom, '', '',
+      (parChef ? 'ajouté par le chef' : 'proposé') + ' via appli · ' + Utilities.formatDate(new Date(), ctx.d.tz, 'dd/MM HH:mm'), '', ctx.nom, parChef ? 'Validé' : '',
+    ]]);
+    genererSansVerrou(ctx.ss, [g.cle.slice(0, 7)].concat(g.creneaux.map(function (c) { return c.mois; })));
+    const quand = JOURS_COURTS[jourSemaine(g.cle)].toLowerCase() + ' ' + g.cle.slice(8, 10) + '/' + g.cle.slice(5, 7) + ' · ' + g.nature.toLowerCase() + ' ' + hh(g.debut) + ' – ' + hh(g.fin);
+    if (parChef) journaliser(ctx.ss, ctx.nom, g.garde, nom, 'Renfort ajouté : ' + quand);
+    else notifier_(ctx, g.garde, '[Garde ' + g.garde + '] Renfort proposé : ' + nomCourt(nom) + ' · ' + quand + ' (à valider)',
+      '<p><b>' + echapper_(nom) + '</b> (' + echapper_(personneInfo_(ctx.d, nom)) + ') se propose en renfort sur la place libre du <b>' + echapper_(quand) + '</b>.</p>' +
+      '<p>Compétences : ' + echapper_(resumeComps_(p)) + '</p><p>Pour valider ou refuser : appli → Tableau de bord.</p>');
+    return { ok: true, valide: parChef, quand: quand, garde: g.garde };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/** Le chef (ou l'adjoint) valide ou refuse un renfort proposé. */
+function apiValiderRenfort(jeton, ligne, accepter) {
+  const lock = LockService.getDocumentLock();
+  if (!lock.tryLock(25000)) throw new Error('Le planning est occupé, réessaie dans quelques secondes.');
+  try {
+    const ctx = contexte_(jeton);
+    const r = ctx.d.remplacements.filter(function (x) { return x.ligne === ligne && x.renfort; })[0];
+    if (!r) throw new Error('Cette proposition n\'existe plus, recharge la page.');
+    exigerGestion_(ctx, r.garde);
+    feuille(ctx.ss, ONGLET.REMP).getRange(ligne, COL_REMP.validation).setValue(accepter ? 'Validé' : 'Refusé');
+    journaliser(ctx.ss, ctx.nom, r.garde, r.remplacant, 'Renfort ' + (accepter ? 'validé' : 'refusé') + ' : ' + libelleDate(r.cle, '', r.garde) + ' · ' + (LIB_TYPE[r.creneau] || ''));
+    genererSansVerrou(ctx.ss, [r.cle.slice(0, 7), ajouterJours(r.cle, 2).slice(0, 7)]);
+    return { ok: true };
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 // ======================= API : vie de l'équipe ====================
@@ -803,10 +1016,11 @@ function apiAnnulerMouvement(jeton, ligne) {
 
 function notifier_(ctx, garde, sujet, html) {
   const to = (ctx.d.gardes[garde] ? ctx.d.gardes[garde].notifications : []).slice();
-  if (ctx.d.copieSuperAdmin && ctx.d.emailSuperAdmin && to.indexOf(ctx.d.emailSuperAdmin) < 0) to.push(ctx.d.emailSuperAdmin);
+  if (ctx.d.copieSuperAdmin) ctx.d.emailsSuperAdmin.forEach(function (m) { if (to.indexOf(m) < 0) to.push(m); });
   if (!to.length) return;
   try {
-    MailApp.sendEmail({ to: to.join(','), subject: sujet, htmlBody: html + '<p><a href="' + ctx.ss.getUrl() + '">Ouvrir le planning</a></p>', name: 'Planning Garde ' + garde });
+    // Pas de lien vers le tableur (il contient toutes les gardes) : le détail est dans l'appli
+    MailApp.sendEmail({ to: to.join(','), subject: sujet, htmlBody: html + '<p style="color:#777">Détail dans l\'appli, avec ton lien personnel.</p>', name: 'Planning Garde ' + garde });
   } catch (e) { console.error('E-mail non envoyé : ' + e); }
 }
 

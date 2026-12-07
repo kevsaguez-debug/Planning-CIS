@@ -62,6 +62,17 @@
   .l-remplace { background:#fbd0a6; margin:0 -8px; padding:2px 8px; border-radius:8px; }
   .l-partiel { background:#fde6cf; margin:0 -8px; padding:3px 8px; border-radius:8px; display:flex; flex-direction:column; }
   .l-absent { background:#d93025; color:#fff; margin:0 -8px; padding:2px 8px; border-radius:8px; font-weight:600; }
+  .l-renfort { background:#d4f0dc; margin:0 -8px; padding:2px 8px; border-radius:8px; }
+  .l-propose { background:#fff3c4; margin:0 -8px; padding:2px 8px; border-radius:8px; font-style:italic; }
+  .l-libre { color:var(--doux); border:1.5px dashed #c9c4bc; margin:0 -8px; padding:1px 8px; border-radius:8px; }
+  .pastille-n { display:inline-block; min-width:22px; padding:1px 7px; border-radius:11px; background:#fff; color:var(--rouge,#a51d1d); font-weight:700; font-size:14px; margin-left:8px; }
+  .jour-mois { background:#fff; border-radius:14px; margin-bottom:10px; overflow:hidden; box-shadow:0 1px 2px rgba(0,0,0,.06); }
+  .jour-mois.passe { opacity:.55; }
+  .jour-mois h3 { margin:0; padding:10px 14px; font-size:16px; display:flex; justify-content:space-between; align-items:center; border-left:6px solid; }
+  .mini { display:grid; grid-template-columns:62px 1fr; gap:2px 8px; padding:6px 14px 10px; font-size:14px; }
+  .mini b { font-size:12px; color:var(--doux); padding-top:2px; }
+  .mini span span { margin-right:6px; white-space:nowrap; }
+  .mini .eng { grid-column:1 / -1; font-size:13px; font-weight:600; padding:3px 8px; border-radius:8px; margin-top:4px; }
   .det { font-size:13px; opacity:.8; font-weight:400; }
   .bandeau { border-radius:12px; padding:10px 14px; display:flex; align-items:center; justify-content:space-between; gap:10px; }
   .n-ok { background:var(--ok); color:var(--okT); } .n-moyen { background:var(--moyen); color:var(--moyenT); } .n-ko { background:var(--ko); color:var(--koT); }
@@ -160,12 +171,14 @@
       h += a.gardes.length ? a.gardes.map(function (g) { return carteGarde(g, 'etat(' + js(g.cle) + ',' + js(g.garde) + ')', g.garde !== a.garde); }).join('') : '<div class="carte vide">Aucune garde à venir.</div>';
       h += '</div><div class="bas">' +
         '<button class="btn btn-rouge" onclick="declarer(false)">' + ICONE.alerte + 'Je ne peux pas assurer une garde</button>' +
-        '<div class="grille2"><button class="btn btn-blanc" onclick="etat(null,null)">État de la garde</button>' +
+        (a.actives.length ? '<div class="grille2"><button class="btn btn-blanc" onclick="etat(null,null)">État de la garde</button>' +
+          '<button class="btn btn-blanc" onclick="planningMois(null,null)">Planning du mois</button></div>' : '') +
+        '<div class="grille2"><button class="btn btn-blanc" onclick="renforts()">➕ Renforts' + (a.nbBesoins ? '<span class="pastille-n" style="background:var(--rouge,#a51d1d);color:#fff">' + a.nbBesoins + '</span>' : '') + '</button>' +
         '<button class="btn btn-blanc" onclick="mesDeclarations()">Mes déclarations</button></div>' +
-        (gere ? '<div class="grille2"><button class="btn btn-noir" onclick="tableau(null)">Tableau de bord</button>' +
+        (gere ? '<div class="grille2"><button class="btn btn-noir" onclick="tableau(null)">Tableau de bord' + (a.nbAValider ? '<span class="pastille-n">' + a.nbAValider + '</span>' : '') + '</button>' +
           '<button class="btn btn-noir" onclick="equipe(null)">Mon équipe</button></div>' : '') +
         (a.urlAgenda ? '<button class="btn btn-blanc" onclick="agenda()">📅 Mes gardes dans mon agenda</button>' : '') +
-        '<a class="lien" href="' + esc(a.urlPlanning) + '">Ouvrir le planning complet</a></div>';
+        (a.urlPlanning ? '<a class="lien" href="' + esc(a.urlPlanning) + '">Ouvrir le tableur (super admin)</a>' : '') + '</div>';
       app.innerHTML = h;
     });
   }
@@ -333,16 +346,16 @@
       if (!ls.length) h += '<div class="carte vide">Aucune déclaration à venir.</div>';
       ls.forEach(function (x, i) {
         h += '<div class="carte" style="display:flex;flex-direction:column;gap:6px"><b>' + esc(x.date) + ' · ' + esc(x.creneau) + (x.horaire ? ' ' + esc(x.horaire) : '') + '</b>' +
-          '<span>' + esc(x.absent) + (x.remplacant ? ' → ' + esc(x.remplacant) : ' · pas de remplaçant') + '</span>' +
+          '<span>' + (x.renfort ? '➕ Renfort : ' + esc(x.remplacant) : esc(x.absent) + (x.remplacant ? ' → ' + esc(x.remplacant) : ' · pas de remplaçant')) + '</span>' +
           (x.statut ? '<span class="det">' + esc(x.statut) + '</span>' : '') +
-          '<button class="btn btn-blanc btn-petit" onclick="annuler(' + i + ')">' + (x.moi ? 'Je reprends ma garde' : 'Annuler cette déclaration') + '</button></div>';
+          '<button class="btn btn-blanc btn-petit" onclick="annuler(' + i + ')">' + (x.renfort ? 'Retirer ce renfort' : x.moi ? 'Je reprends ma garde' : 'Annuler cette déclaration') + '</button></div>';
       });
       app.innerHTML = h + '</div>';
     });
   }
   function annuler(i) {
     var x = S.decls[i];
-    if (!confirm('Annuler : ' + x.absent + ' reprend la garde du ' + x.date + ' ?')) return;
+    if (!confirm(x.renfort ? 'Retirer le renfort de ' + x.remplacant + ' le ' + x.date + ' ?' : 'Annuler : ' + x.absent + ' reprend la garde du ' + x.date + ' ?')) return;
     charge('Annulation…');
     api('apiAnnuler', [x.ligne, x.cle, x.absent], function () { mesDeclarations(); });
   }
@@ -358,6 +371,14 @@
         '<div class="n-ko"><b>' + t.nonRemplaces + '</b><span>non remplacé' + (t.nonRemplaces > 1 ? 's' : '') + '</span></div>' +
         '<div class="n-moyen"><b>' + t.sousArmes + '</b><span>sous-armé' + (t.sousArmes > 1 ? 's' : '') + '</span></div>' +
         '<div style="background:#fff"><b>' + t.nbMois + '</b><span>déclarations ce mois</span></div></div>';
+      if (t.renforts.length) {
+        h += '<div class="etiquette">Renforts à valider</div><div class="liste">' + t.renforts.map(function (r) {
+          return '<div style="flex-wrap:wrap"><span style="flex:1 1 200px;display:flex;flex-direction:column;gap:2px"><b>➕ ' + esc(r.nom) + '</b><span style="font-size:14px">' + esc(r.quand) + '</span>' +
+            '<span class="det" style="font-size:13px">' + esc(r.info) + (r.comps ? ' · ' + esc(r.comps) : '') + '</span></span>' +
+            '<span style="display:flex;gap:6px"><button class="btn btn-rouge btn-petit" style="padding:0 14px" onclick="validerRenfort(' + r.ligne + ',true)">Valider</button>' +
+            '<button class="btn btn-blanc btn-petit" style="padding:0 14px" onclick="validerRenfort(' + r.ligne + ',false)">Refuser</button></span></div>';
+        }).join('') + '</div>';
+      }
       h += '<div class="etiquette">À traiter</div><div class="liste">';
       h += t.aTraiter.length ? t.aTraiter.map(function (a) {
         return '<div><span class="point" style="background:' + (a.niveau === 'ko' ? '#d93025' : '#e8a33d') + '"></span><span style="flex-grow:1;display:flex;flex-direction:column;gap:2px"><b>' + esc(a.quand) + '</b><span style="font-size:14px">' + esc(a.texte) + '</span>' +
@@ -367,9 +388,116 @@
       h += t.dernieres.length ? t.dernieres.map(function (x) { return '<div style="justify-content:space-between;font-size:14px"><b>' + esc(x.texte) + '</b><span class="det">' + esc(x.quand) + '</span></div>'; }).join('') : '<div class="vide">Aucune déclaration.</div>';
       h += '</div></div><div class="bas"><button class="btn btn-rouge" onclick="declarer(true,' + js(t.garde) + ')">Déclarer pour quelqu\'un</button>' +
         '<button class="btn btn-noir" onclick="equipe(' + js(t.garde) + ')">Mon équipe</button>' +
-        '<a class="btn btn-blanc" href="' + esc(t.urlPlanning) + '">Ouvrir le planning complet</a></div>';
+        '<div class="grille2"><button class="btn btn-blanc" onclick="planningMois(' + js(t.garde) + ',null)">Planning du mois</button>' +
+        '<button class="btn btn-blanc" onclick="renforts()">➕ Renforts</button></div>' +
+        (t.urlPlanning ? '<a class="lien" href="' + esc(t.urlPlanning) + '">Ouvrir le tableur (super admin)</a>' : '') + '</div>';
       app.innerHTML = h;
     });
+  }
+
+  function validerRenfort(ligne, ok) {
+    if (!ok && !confirm('Refuser ce renfort ?')) return;
+    charge(ok ? 'Validation…' : 'Refus…');
+    api('apiValiderRenfort', [ligne, ok], function () { tableau(S.tableau ? S.tableau.garde : null); });
+  }
+
+  // ---------- Planning du mois (sa garde uniquement) ----------
+  function planningMois(garde, mois) {
+    charge();
+    api('apiPlanningMois', [garde, mois], function (m) { S.mois = m; dessinerMois(); });
+  }
+  function dessinerMois() {
+    var m = S.mois;
+    var h = '<header class="rouge" style="padding:14px 14px 12px;background:' + esc(m.couleur) + '"><div style="display:flex;align-items:center;justify-content:space-between">' +
+      '<button class="retour" aria-label="Mois précédent"' + (m.precedent ? ' onclick="planningMois(' + js(m.garde) + ',' + js(m.precedent) + ')"' : ' style="opacity:.3" disabled') + '>' + ICONE.retour + '</button>' +
+      '<div style="display:flex;flex-direction:column;align-items:center"><span style="font-size:13px;opacity:.9">Garde ' + esc(m.garde) + '</span><span class="cond" style="font-size:24px">' + esc(m.libelle) + '</span></div>' +
+      '<button class="retour" aria-label="Mois suivant"' + (m.suivant ? ' onclick="planningMois(' + js(m.garde) + ',' + js(m.suivant) + ')"' : ' style="opacity:.3" disabled') + '>' + ICONE.suivant + '</button></div></header>';
+    if (m.actives.length > 1) h += '<div class="section" style="padding-top:12px">' + puces(m.actives.map(function (x) { return x.id; }), m.garde, 'moisGarde') + '</div>';
+    var fond = { ok: '#e3f4e6', moyen: '#fff3c4', ko: '#fde2df' };
+    var lib = { POSTE: 'Posté', AST1: 'AST 1', AST2: 'AST 2', AST3: 'AST 3', STAG: 'Stag.' };
+    h += '<div class="section" style="padding-top:12px">';
+    m.jours.forEach(function (j) {
+      h += '<div class="jour-mois' + (j.passe ? ' passe' : '') + '"><h3 style="border-left-color:' + esc(m.couleur) + '"><span>' + esc(j.titre) + (j.ferie ? ' · ' + esc(j.ferie) : '') + '</span>' +
+        '<button class="lien" style="font-size:14px" onclick="etat(' + js(j.cle) + ',' + js(m.garde) + ')">Détail</button></h3>';
+      j.creneaux.forEach(function (c) {
+        h += '<div class="mini"><span style="grid-column:1 / -1;font-size:13px;color:var(--doux)">' + esc(c.onglet) + '</span>';
+        c.blocs.forEach(function (b) {
+          if (b.code === 'STAG' && !b.lignes.length) return;
+          h += '<b>' + lib[b.code] + '</b><span>' + b.lignes.map(function (l) {
+            var t = l.sous ? l.sous.map(function (x) { return court(x.texte); }).join(' / ') : (l.etat === 'libre' ? 'place libre' : court(l.texte));
+            return '<span class="l-' + esc(l.etat) + '" style="margin:0 4px 0 0;padding:0 5px">' + (l.etat === 'absent' ? '⛔ ' : l.etat === 'renfort' ? '➕ ' : l.etat === 'propose' ? '⏳ ' : '') + esc(t) + '</span>';
+          }).join('') + '</span>';
+        });
+        h += '<span class="eng" style="background:' + fond[c.engins.niveau] + '">' + esc(c.engins.texte) + '</span></div>';
+      });
+      h += '</div>';
+    });
+    if (!m.jours.length) h += '<div class="carte vide">Aucune garde ce mois-ci.</div>';
+    h += '</div><div class="bas"><button class="btn btn-blanc" onclick="accueil()">Retour à l\'accueil</button></div>';
+    app.innerHTML = h;
+  }
+  function moisGarde(g) { planningMois(g, S.mois ? S.mois.mois : null); }
+
+  // ---------- Renforts ----------
+  function renforts() {
+    charge();
+    api('apiRenforts', [], function (r) { S.renf = r; dessinerRenforts(); });
+  }
+  function dessinerRenforts() {
+    var r = S.renf;
+    var h = entete('Renforts recherchés', 'accueil()') + '<div class="section">' +
+      '<div class="carte det" style="font-size:14px;line-height:1.45">Places libres dans les trinômes, toutes gardes. Propose-toi : le chef de la garde valide et tu passes au planning.</div>';
+    if (r.miens.length) {
+      h += '<div class="etiquette">Mes propositions</div><div class="liste">' + r.miens.map(function (x) {
+        var e = { valide: ['✅ Validé', '#137333'], refuse: ['✖ Refusé', '#a51d1d'], attente: ['⏳ En attente du chef', '#8a5300'] }[x.etat];
+        return '<div style="justify-content:space-between"><span style="display:flex;flex-direction:column"><b>' + esc(x.date) + '</b><span class="det">' + esc(x.creneau) + '</span></span><span style="color:' + e[1] + ';font-weight:600;font-size:14px">' + e[0] + '</span></div>';
+      }).join('') + '</div>';
+    }
+    var nG = S.renfVoirG || 8, nB = S.renfVoir || 12;
+    if (r.gere.length && r.besoinsGarde && r.besoinsGarde.length) {
+      h += '<div class="etiquette">Ma garde · places libres · ' + r.besoinsGarde.length + '</div><div class="liste">' + r.besoinsGarde.slice(0, nG).map(function (b, i) {
+        return ligneBesoin(b, '<button class="btn btn-blanc btn-petit" style="padding:0 12px;width:auto;flex-shrink:0" onclick="ajouterRenfort(' + i + ')">Ajouter</button>');
+      }).join('') + '</div>';
+      if (r.besoinsGarde.length > nG) h += '<button class="lien" onclick="S.renfVoirG=' + (nG + 20) + ';dessinerRenforts()">Afficher la suite</button>';
+    }
+    h += '<div class="etiquette">Où je peux aider' + (r.besoins.length ? ' · ' + r.besoins.length : '') + '</div>';
+    if (!r.peut) h += '<div class="carte vide">Les stagiaires et ISP ne peuvent pas se proposer en renfort.</div>';
+    else if (!r.besoins.length) h += '<div class="carte vide">Aucune place libre pour l\'instant.</div>';
+    else {
+      h += '<div class="liste">' + r.besoins.slice(0, nB).map(function (b, i) { return ligneBesoin(b, '<button class="btn btn-rouge btn-petit" style="padding:0 12px;width:auto;flex-shrink:0" onclick="proposer(' + i + ')">Je me propose</button>'); }).join('') + '</div>';
+      if (r.besoins.length > nB) h += '<button class="lien" onclick="S.renfVoir=' + (nB + 20) + ';dessinerRenforts()">Afficher la suite (' + (r.besoins.length - nB) + ')</button>';
+    }
+    app.innerHTML = h + '</div>';
+  }
+  function ligneBesoin(b, bouton) {
+    return '<div style="align-items:center">' + pastille(b.garde, b.couleur) +
+      '<span style="flex:1;display:flex;flex-direction:column;gap:1px;min-width:0"><b>' + esc(b.jourCourt) + ' ' + esc(b.jourNum) + ' ' + esc(b.mois) + ' · ' + esc(b.libelle) + '</b>' +
+      '<span class="det" style="font-size:13px">' + esc(b.horaire) + (b.ferie ? ' · ' + esc(b.ferie) : '') + ' · ' + esc(b.places) + '</span></span>' + bouton + '</div>';
+  }
+  function proposer(i) {
+    var b = S.renf.besoins[i];
+    if (!confirm('Te proposer en renfort ' + b.jourCourt + ' ' + b.jourNum + ' ' + b.mois + ' (' + b.horaire + ', garde ' + b.garde + ') ?\nLe chef de garde doit valider.')) return;
+    charge('Envoi…');
+    api('apiProposerRenfort', [b.id, null], function () { alert('C\'est envoyé : le chef de la garde ' + b.garde + ' va valider.'); renforts(); });
+  }
+  function ajouterRenfort(i) {
+    var b = S.renf.besoinsGarde[i];
+    charge();
+    api('apiCandidatsRenfort', [b.id], function (ls) {
+      S.renfBesoin = b; S.renfCand = ls;
+      var h = entete('Ajouter un renfort', 'dessinerRenforts()', b.jourCourt + ' ' + b.jourNum + ' ' + b.mois + ' · ' + b.horaire) + '<div class="section">' +
+        '<div class="carte det" style="font-size:14px">' + esc(b.places) + '. Ajouté par toi : validé directement.</div><div class="choix">';
+      h += ls.length ? ls.map(function (p, k) {
+        return '<button onclick="choisirRenfort(' + k + ')"><span class="titre"><b>' + esc(p.nom) + '</b><small>' + esc(p.info) + '</small><small style="color:#137333">' + esc(p.comps) + '</small></span>' + ICONE.suivant + '</button>';
+      }).join('') : '<div class="carte vide">Personne de libre.</div>';
+      app.innerHTML = h + '</div></div>';
+    });
+  }
+  function choisirRenfort(k) {
+    var p = S.renfCand[k], b = S.renfBesoin;
+    if (!confirm('Ajouter ' + p.nom + ' en renfort ?')) return;
+    charge('Ajout…');
+    api('apiProposerRenfort', [b.id, p.nom], function () { renforts(); });
   }
 
   // ---------- Mon équipe ----------

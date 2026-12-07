@@ -265,4 +265,90 @@ test('saisie manuelle dans le tableur (garde déduite de la date)', () => {
   assert.strictEqual(String(rem.cell(r2, 2)), '1');
 });
 
+test('cloisonnement : chacun ne voit que sa garde', () => {
+  const b = G.apiAccueil(BOSSET);
+  eqJ(b.actives.map(x => x.id), ['1']);
+  assert.strictEqual(b.urlPlanning, '', 'pas de lien vers le tableur (toutes gardes)');
+  assert.strictEqual(G.apiEtat(BOSSET, null, '2').garde, '1', 'un membre de la garde 1 ne voit pas la garde 2');
+  assert.strictEqual(G.apiPlanningMois(BOSSET, '2', null).garde, '1');
+  eqJ(G.apiPlanningMois(BOSSET, null, null).actives.map(x => x.id), ['1']);
+  assert.strictEqual(G.apiEtat(ERIC, null, '1').garde, '2', 'l\'adjoint de la garde 2 ne voit pas la garde 1');
+  assert.throws(() => G.apiTableauBord(ERIC, '1') && G.apiTableauBord(BOSSET, '1'), /Réservé/);
+  const k = G.apiAccueil(KEV);
+  eqJ(k.actives.map(x => x.id), ['1', '2', '4']);
+  assert(k.urlPlanning, 'le super admin garde le tableur');
+  assert.strictEqual(G.apiEtat(KEV, null, '4').garde, '4');
+  // remplaçant venu d'une autre garde : voit cette garde-là, ce jour-là seulement
+  const d0 = planning().d;
+  const r = d0.remplacements.find(x => x.remplacant && !x.renfort && /✅/.test(x.statut.join(' ')) && d0.personnes[G.cleNom(x.remplacant)] && d0.personnes[G.cleNom(x.remplacant)].garde !== x.garde && x.cle >= '2027-01-20');
+  if (r) {
+    const t = G.lienDe_(d0, r.remplacant, false).split('id=')[1];
+    const e = G.apiEtat(t, r.cle, r.garde);
+    assert.strictEqual(e.garde, r.garde);
+    assert(!e.precedent || G.apiEtat(t, e.precedent, r.garde).garde === r.garde);
+  }
+});
+
+test('deux super admins possibles', () => {
+  const par = ss.getSheetByName('Paramètres');
+  const ligne = par.v.findIndex(x => x[0] === 'Super admin');
+  par.v[ligne][1] = 'SAGUEZ Kevin, BONNEFOY Benoît';
+  assert.strictEqual(G.apiAccueil(BEN).role, 'superadmin');
+  eqJ(G.apiAccueil(BEN).actives.map(x => x.id), ['1', '2', '4']);
+  par.v[ligne][1] = 'SAGUEZ Kevin';
+  assert.strictEqual(G.apiAccueil(BEN).role, 'adjoint');
+});
+
+test('renforts : je me propose, le chef valide, la garde passe à 9', () => {
+  const avantMails = G.__mails.length;
+  const r = G.apiRenforts(LAMIRAL);
+  assert(r.peut);
+  const b = r.besoins.find(x => x.garde === '2');
+  assert(b, 'la garde 2 (trinôme à 2) cherche du renfort');
+  assert(/place/.test(b.places));
+  const res = G.apiProposerRenfort(LAMIRAL, b.id, null);
+  assert(!res.valide);
+  assert(G.__mails.length > avantMails && /Renfort proposé/.test(G.__mails[G.__mails.length - 1].subject), 'chef prévenu');
+  let { p, d: dd } = planning();
+  const crs = () => planning().p.creneaux.filter(c => c.garde === '2' && b.id === '2|' + c.cle + '|' + (c.type === 'NUIT' ? 'Nuit' : 'Jour'));
+  assert(crs().every(c => c.propositions.some(x => x.nom === 'LAMIRAL Frédéric')), 'proposé, en attente');
+  assert(crs().every(c => !c.positions.some(x => x.renfort)), 'ne compte pas avant validation');
+  assert.throws(() => G.apiProposerRenfort(LAMIRAL, b.id, null), /déjà|plus de place/);
+  // le tableau de bord de la garde 2 le montre ; la garde 1 ne peut pas valider
+  const tb = G.apiTableauBord(ERIC, '2');
+  const prop = tb.renforts.find(x => x.nom === 'LAMIRAL Frédéric');
+  assert(prop);
+  assert(G.apiAccueil(ERIC).nbAValider >= 1);
+  assert.throws(() => G.apiValiderRenfort(BEN, prop.ligne, true), /Réservé/);
+  G.apiValiderRenfort(ERIC, prop.ligne, true);
+  crs().forEach(c => {
+    const pos = c.positions.find(x => x.renfort);
+    assert(pos && pos.segments[0].nom === 'LAMIRAL Frédéric', 'renfort sur la place libre');
+    const role = pos.role;
+    assert.strictEqual(c.positions.filter(x => x.role === role).length, 3, 'trinôme complété : 3');
+  });
+  assert.strictEqual(G.apiRenforts(LAMIRAL).miens[0].etat, 'valide');
+  assert.strictEqual(G.apiEtat(LAMIRAL, b.cle, '2').garde, '2', 'le renfort voit la garde du jour où il vient');
+  assert(/G2/.test(G.agendaIcs_(LAMIRAL)), 'dans son agenda');
+  const statut = G.lireDonnees(ss).remplacements.find(x => x.ligne === prop.ligne);
+  assert(G.apiMesDeclarations(LAMIRAL).some(x => x.renfort));
+  // le chef ajoute directement quelqu'un (validé d'office)
+  const rg = G.apiRenforts(ERIC);
+  const b2 = rg.besoinsGarde.find(x => x.id !== b.id);
+  const cands = G.apiCandidatsRenfort(ERIC, b2.id);
+  assert(cands.length > 5 && !cands.some(x => /^ISP/.test(x.info)));
+  const ajout = G.apiProposerRenfort(ERIC, b2.id, cands[0].nom);
+  assert(ajout.valide);
+  assert.throws(() => G.apiProposerRenfort(BOSSET, b2.id, 'PATRU Marion'), /Seuls le chef/);
+  // refus, puis retrait de sa proposition
+  const b3 = G.apiRenforts(BOSSET).besoins.find(x => x.garde === '2' && x.id !== b.id && x.id !== b2.id);
+  G.apiProposerRenfort(BOSSET, b3.id, null);
+  const l3 = G.apiTableauBord(ERIC, '2').renforts.find(x => x.nom === 'BOSSET Cyril').ligne;
+  G.apiValiderRenfort(ERIC, l3, false);
+  assert.strictEqual(G.apiRenforts(BOSSET).miens.find(x => x.ligne === l3).etat, 'refuse');
+  const mienne = G.apiMesDeclarations(LAMIRAL).find(x => x.renfort);
+  G.apiAnnuler(LAMIRAL, mienne.ligne, mienne.cle, mienne.absent);
+  assert(!G.apiRenforts(LAMIRAL).miens.some(x => x.cle === mienne.cle && x.etat === 'valide'));
+});
+
 console.log('\n' + ok + ' tests OK · ' + G.__mails.length + ' e-mails simulés');

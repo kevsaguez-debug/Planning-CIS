@@ -93,14 +93,15 @@ const COULEUR = {
   labelPoste: '#f6c445', cellPoste: '#fff6d6', sansObjet: '#f4f4f4',
   labelAst1: '#1a56b8', labelAst2: '#3b78d8', labelAst3: '#6b8fd6', labelStagiaire: '#2e8b45', cellStagiaire: '#e3f4e6',
   cellAst1: '#dce8fb', cellAst2: '#e9f1fd', cellAst3: '#f1f4fb',
-  remplace: '#fbd0a6', echange: '#e4dcf5', partiel: '#fde6cf', nonRemplace: '#d93025',
+  remplace: '#fbd0a6', echange: '#e4dcf5', partiel: '#fde6cf', nonRemplace: '#d93025', renfort: '#d4f0dc',
   ok: '#dff3e2', okTexte: '#137333', moyen: '#fff4d1', moyenTexte: '#8a6100', ko: '#fce1df', koTexte: '#a50e0e',
   bordure: '#dadce0', bordureForte: '#9aa0a6',
 };
 
 const STAGIAIRE_EN_PLUS = '➕ Stagiaire en plus';
-const ENTETE_REMP = ['Date', 'Garde', 'Créneau', 'Absent', 'Remplacé par', 'Début\n(si partiel)', 'Fin\n(si partiel)', 'Commentaire', 'Vérification (auto)', 'Déclaré par'];
-const COL_REMP = { date: 1, garde: 2, creneau: 3, absent: 4, remplacant: 5, debut: 6, fin: 7, commentaire: 8, verif: 9, par: 10 };
+const RENFORT = '➕ Renfort (place libre)';
+const ENTETE_REMP = ['Date', 'Garde', 'Créneau', 'Absent', 'Remplacé par', 'Début\n(si partiel)', 'Fin\n(si partiel)', 'Commentaire', 'Vérification (auto)', 'Déclaré par', 'Validation\n(renforts)'];
+const COL_REMP = { date: 1, garde: 2, creneau: 3, absent: 4, remplacant: 5, debut: 6, fin: 7, commentaire: 8, verif: 9, par: 10, validation: 11 };
 const ENTETE_EFFECTIF = ['Garde', 'Grade', 'Nom', 'Permis', 'Fonction', 'Stagiaire'].concat(ORDRE_CASES).concat(['Remarque']);
 const ENTETE_GARDES = ['Garde', 'Active', 'Couleur', 'Chef de garde', 'Adjoint', 'Stagiaire par défaut',
   'P1 le mardi', 'P1 le mercredi', 'P1 le jeudi', 'P1 du 1er lundi', 'P1 du 1er week-end', 'Notifications e-mail', 'Planning jusqu\'au'];
@@ -267,7 +268,7 @@ function listesIntelligentes(ss, ligne) {
   const deGarde = [];
   vises.forEach(function (c) { c.positions.forEach(function (p) { if (deGarde.indexOf(p.titulaire) < 0) deGarde.push(p.titulaire); }); });
   sh.getRange(ligne, COL_REMP.absent).setDataValidation(SpreadsheetApp.newDataValidation()
-    .requireValueInList(deGarde.sort().concat([STAGIAIRE_EN_PLUS]), true).setAllowInvalid(true).build());
+    .requireValueInList(deGarde.filter(Boolean).sort().concat([STAGIAIRE_EN_PLUS, RENFORT]), true).setAllowInvalid(true).build());
 
   const absentNom = String(v[3] || '');
   const cell = sh.getRange(ligne, COL_REMP.remplacant);
@@ -357,8 +358,11 @@ function lireDonnees(ss) {
   const val = function (k) { return kv[k] === undefined ? '' : nettoyer(kv[k]); };
   d.centre = val('Centre') || 'CIS Pont-de-Veyle';
   d.annee = Number(val('Année')) || null;
-  d.superAdmin = val('Super admin');
-  d.emailSuperAdmin = val('E-mail du super admin');
+  // Un ou plusieurs super admins (noms séparés par des virgules), idem pour leurs e-mails
+  d.superAdmins = String(val('Super admin') || '').split(/\s*[,;\n]\s*/).map(nettoyer).filter(String);
+  d.superAdmin = d.superAdmins[0] || '';
+  d.emailsSuperAdmin = String(val('E-mail du super admin') || '').split(/[\s,;]+/).filter(function (x) { return /@/.test(x); });
+  d.emailSuperAdmin = d.emailsSuperAdmin.join(',');
   d.copieSuperAdmin = /^(oui|true|vrai|x)$/i.test(val('Copie de toutes les notifications au super admin'));
   d.urlAppli = val('Adresse de l\'appli');
   d.urlAccueil = val('Adresse de la page d\'accueil');
@@ -451,7 +455,8 @@ function lireDonnees(ss) {
     }
     d.remplacements.push({
       ligne: i + 1, cle: k, garde: garde, creneau: CRENEAU_SAISIE[String(r[i][2]).trim()] || null,
-      titulaire: nettoyer(r[i][3]) === STAGIAIRE_EN_PLUS ? '' : nettoyer(r[i][3]), remplacant: nettoyer(r[i][4]),
+      titulaire: [STAGIAIRE_EN_PLUS, RENFORT].indexOf(nettoyer(r[i][3])) >= 0 ? '' : nettoyer(r[i][3]), remplacant: nettoyer(r[i][4]),
+      renfort: nettoyer(r[i][3]) === RENFORT, validation: /^valid/i.test(String(r[i][10] || '').trim()) ? 'Validé' : /^refus/i.test(String(r[i][10] || '').trim()) ? 'Refusé' : '',
       de: heure(r[i][5], tz), a: heure(r[i][6], tz), par: nettoyer(r[i][9]), statut: [],
     });
   }
@@ -689,7 +694,8 @@ function appliquerRemplacements(planning, d) {
     const cibles = (parDate[r.garde + '|' + r.cle] || []).filter(function (c) { return c.debut < fin && deb < c.fin; });
     if (!cibles.length) { r.statut.push('⚠ la garde ' + r.garde + ' n\'est pas de garde ce jour-là : vérifier la date'); return; }
 
-    if (!r.titulaire) { // stagiaire / renfort en plus
+    if (r.renfort) { appliquerRenfort_(r, cibles, deb, fin, d); return; }
+    if (!r.titulaire) { // stagiaire en plus
       if (!r.remplacant) return;
       cibles.forEach(function (c) { c.renforts.push({ nom: r.remplacant, d: Math.max(deb, c.debut), f: Math.min(fin, c.fin) }); });
       r.statut.push('➕ stagiaire ajouté au planning');
@@ -758,6 +764,41 @@ function appliquerRemplacements(planning, d) {
     }
     if (!r.statut.length) r.statut.push('✅ OK, compétences équivalentes');
   });
+}
+
+/** Rôles d'un créneau (sans le stagiaire), dans l'ordre où l'on comble une place libre. */
+function rolesCreneau_(c) { return c.poste !== null ? ['AST1', 'AST2', 'POSTE'] : ['AST1', 'AST2', 'AST3']; }
+
+/** Places libres d'un créneau (trinômes à moins de 3) : [{role, n}] */
+function placesLibres_(c) {
+  return rolesCreneau_(c).map(function (role) {
+    return { role: role, n: 3 - c.positions.filter(function (p) { return p.role === role; }).length };
+  }).filter(function (x) { return x.n > 0; });
+}
+
+/**
+ * Renfort : un pompier se propose sur une place libre. Validé par le chef → il prend la place
+ * (et compte dans l'armement). En attente → affiché « proposé », ne compte pas. Refusé → ignoré.
+ */
+function appliquerRenfort_(r, cibles, deb, fin, d) {
+  if (!r.remplacant) { r.statut.push('⚠ renfort sans nom (colonne « Remplacé par »)'); return; }
+  if (r.validation === 'Refusé') { r.statut.push('✖ renfort refusé par le chef de garde'); return; }
+  const rp = d.personnes[cleNom(r.remplacant)];
+  if (!rp) r.statut.push('⚠ absent de l\'onglet Effectif');
+  const roles = [];
+  cibles.forEach(function (c) {
+    c.propositions = c.propositions || [];
+    const libre = placesLibres_(c)[0];
+    const role = libre ? libre.role : null;
+    if (role && roles.indexOf(role) < 0) roles.push(role);
+    const seg = { d: Math.max(deb, c.debut), f: Math.min(fin, c.fin), nom: r.remplacant, ligne: r.ligne, renfort: true };
+    if (r.validation === 'Validé' && role) c.positions.push({ role: role, titulaire: '', trinome: null, renfort: true, segments: [seg] });
+    else if (r.validation === 'Validé') c.renforts.push({ nom: r.remplacant, d: seg.d, f: seg.f }); // plus de place libre : en plus
+    else c.propositions.push({ nom: r.remplacant, role: role, d: seg.d, f: seg.f, ligne: r.ligne });
+  });
+  const lib = roles.map(function (x) { return x.replace('AST', 'AST ').replace('POSTE', 'garde postée'); }).join(', ');
+  if (r.validation === 'Validé') r.statut.push('➕ renfort validé' + (lib ? ' (' + lib + ')' : ' (en plus, plus de place libre)'));
+  else r.statut.push('⏳ renfort proposé' + (lib ? ' (' + lib + ')' : '') + ' : à valider par le chef de garde');
 }
 
 /** Compétences de « titulaire » que « remplacant » n'a pas (sans répéter ce qui en découle). */
@@ -1002,6 +1043,7 @@ function nomCourt(n) {
 
 function rendreCellule(p, c) {
   const segs = p.segments;
+  if (p.renfort) return { texte: '➕ ' + nomCourt(segs[0].nom) + ((segs[0].d > c.debut || segs[0].f < c.fin) ? ' ' + hh(segs[0].d) + '-' + hh(segs[0].f) : ''), note: segs[0].nom + ' en renfort (place libre, validé)', bg: COULEUR.renfort };
   if (segs.length === 1 && segs[0].nom === p.titulaire) return { texte: nomCourt(p.titulaire), note: '', bg: null };
   if (segs.length === 1) {
     if (!segs[0].nom) return { texte: '⛔ ' + nomCourt(p.titulaire), note: 'NON REMPLACÉ — titulaire : ' + p.titulaire, bg: COULEUR.nonRemplace };
@@ -1027,7 +1069,7 @@ function ecrireStatutsRemplacements(ss, d) {
   d.remplacements.forEach(function (r) {
     const txt = r.statut.join(' · ');
     out[r.ligne - 2][0] = txt;
-    bg[r.ligne - 2][0] = /⛔/.test(txt) ? COULEUR.ko : /⚠/.test(txt) ? COULEUR.moyen : /✅|➕|🔄/.test(txt) ? COULEUR.ok : null;
+    bg[r.ligne - 2][0] = /⛔/.test(txt) ? COULEUR.ko : /⚠|⏳/.test(txt) ? COULEUR.moyen : /✅|➕|🔄/.test(txt) ? COULEUR.ok : null;
   });
   sh.getRange(2, COL_REMP.verif, last - 1, 1).setValues(out).setBackgrounds(bg);
 }
