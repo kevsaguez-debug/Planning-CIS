@@ -230,6 +230,13 @@ function surModification(e) {
     generer(ss, Object.keys(mois));
     return;
   }
+  // AST1 du mardi / mercredi / jeudi réglé dans l'onglet Gardes : vaut confirmation (plus de rappel dans l'appli).
+  if (nom === ONGLET.GARDES && e.range.getColumn() <= 9 && e.range.getColumn() + e.range.getNumColumns() - 1 >= 7) {
+    sh.getRange(e.range.getRow(), 1, e.range.getNumRows(), 1).getValues().forEach(function (v) {
+      const g = gardeDe(v[0]);
+      if (g) PropertiesService.getScriptProperties().setProperty('AST1_OK_' + g, 'tableur · ' + Utilities.formatDate(new Date(), ss.getSpreadsheetTimeZone(), 'dd/MM/yyyy'));
+    });
+  }
   // Paramètres, Gardes, Trinômes, Effectif, Calendrier modifiés à la main : tout est recalculé.
   if ([ONGLET.PARAM, ONGLET.GARDES, ONGLET.TRI, ONGLET.EFFECTIF, ONGLET.CAL].indexOf(nom) >= 0) generer(ss, null);
 }

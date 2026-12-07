@@ -365,6 +365,12 @@ test('AST1 fixe en semaine : G1 mardi Kevin, mercredi Marion, jeudi Benoît ; ch
   assert.throws(() => G.apiEnregistrerReglages(ERIC, '2', Object.assign({}, q.reglages, { p1: { mardi: 'T1', mercredi: 'T1', jeudi: 'T2', lundi: 'T1', weekend: 'T1' } })), /trois trinômes différents/);
   G.apiEnregistrerReglages(ERIC, '2', { stagiaireDefaut: q.reglages.stagiaireDefaut, notifications: q.reglages.notifications, p1: { mardi: 'T3', mercredi: 'T1', jeudi: 'T2', lundi: 'T1', weekend: 'T1' } });
   assert(!G.apiTableauBord(ERIC, '2').ast1AConfirmer, 'confirmé');
+  // réglé à la main dans l'onglet Gardes (sur ordi) : le rappel disparaît aussi
+  const shG = ss.getSheetByName('Gardes'), l4 = shG.v.findIndex(r => String(r[0]) === '4') + 1;
+  assert(G.apiTableauBord(KEV, '4').ast1AConfirmer);
+  const cell = shG.getRange(l4, 7); cell.setValue('T2');
+  G.surModification({ range: cell });
+  assert(!G.apiTableauBord(KEV, '4').ast1AConfirmer, 'confirmé depuis le tableur');
   const p2 = planning().p;
   const c = p2.creneaux.find(c => c.garde === '2' && c.type === 'NUIT' && G.jourSemaine(c.cle) === 2 && !c.weekend);
   assert.strictEqual(c.positions.find(x => x.role === 'AST1').titulaire, 'BOYAT Fabien', 'G2 : mardi = trinôme Fabien');
