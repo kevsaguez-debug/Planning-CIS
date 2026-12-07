@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<base target="_top">
+<meta charset="utf-8">
+<meta name="theme-color" content="#a51d1d">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap">
+<style>
+  :root { --rouge:#a51d1d; --fond:#f4f2ee; --texte:#1f1f1f; --doux:#5c5853; --ligne:#e4e0da;
+          --ast1:#1a56b8; --ast2:#3b78d8; --ast3:#6b8fd6; --poste:#f6c445; --stag:#2e8b45;
+          --ok:#dff3e2; --okT:#0f5c28; --moyen:#fff4d1; --moyenT:#5c3a00; --ko:#fce1df; --koT:#a50e0e; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--fond); color:var(--texte); font-family:Barlow, system-ui, sans-serif; font-size:16px; }
+  .app { max-width:520px; margin:0 auto; min-height:100vh; display:flex; flex-direction:column; }
+  .cond { font-family:'Barlow Semi Condensed', sans-serif; font-weight:700; }
+  header.rouge { background:var(--rouge); color:#fff; padding:24px 20px 22px; }
+  header.blanc { background:#fff; padding:14px 16px; display:flex; align-items:center; gap:12px; border-bottom:1px solid var(--ligne); }
+  header.noir { background:#1f1f1f; color:#fff; padding:14px 16px; display:flex; align-items:center; gap:12px; }
+  h1 { margin:0; }
+  .retour { width:44px; height:44px; border-radius:12px; border:0; background:var(--fond); display:flex; align-items:center; justify-content:center; cursor:pointer; flex-shrink:0; }
+  header.noir .retour, header.rouge .retour { background:rgba(255,255,255,.14); }
+  .section { padding:16px 16px 0; display:flex; flex-direction:column; gap:10px; }
+  .etiquette { font-size:13px; font-weight:600; letter-spacing:.06em; text-transform:uppercase; color:var(--doux); margin:0 4px; }
+  .carte { background:#fff; border-radius:14px; padding:14px 16px; box-shadow:0 1px 2px rgba(0,0,0,.06); }
+  .garde { display:flex; align-items:center; gap:14px; width:100%; border:0; text-align:left; font:inherit; color:inherit; cursor:pointer; }
+  .garde .date { width:52px; text-align:center; display:flex; flex-direction:column; }
+  .garde .date small { font-size:12px; color:var(--doux); font-weight:600; text-transform:uppercase; }
+  .garde .date b { font-size:26px; line-height:1; }
+  .garde .quoi { flex-grow:1; min-width:0; display:flex; flex-direction:column; gap:2px; }
+  .garde .quoi span:last-child { font-size:14px; color:var(--doux); }
+  .badge { font-family:'Barlow Semi Condensed',sans-serif; font-weight:700; font-size:14px; padding:6px 10px; border-radius:8px; color:#fff; max-width:118px; text-align:center; line-height:1.15; flex-shrink:0; }
+  .b-AST1 { background:var(--ast1); } .b-AST2 { background:var(--ast2); } .b-AST3 { background:var(--ast3); }
+  .b-POSTE { background:var(--poste); color:#3a2a00; } .b-STAG { background:var(--stag); }
+  .btn { min-height:56px; border-radius:14px; border:0; font-family:'Barlow Semi Condensed',sans-serif; font-weight:700; font-size:19px; cursor:pointer; display:flex; align-items:center; justify-content:center; gap:10px; padding:0 16px; text-decoration:none; width:100%; }
+  .btn-rouge { background:var(--rouge); color:#fff; }
+  .btn-blanc { background:#fff; color:var(--texte); border:1.5px solid #d9d5cf; font-family:Barlow,sans-serif; font-weight:600; font-size:16px; }
+  .btn[disabled] { opacity:.5; cursor:default; }
+  .grille2 { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+  .bas { margin-top:auto; padding:16px; display:flex; flex-direction:column; gap:10px; }
+  .choix { display:flex; flex-direction:column; background:#fff; border-radius:14px; overflow:hidden; }
+  .choix button { display:flex; align-items:center; gap:12px; padding:13px 14px; border:0; border-top:1px solid #f0ede8; background:#fff; font:inherit; text-align:left; cursor:pointer; color:inherit; min-height:56px; }
+  .choix button:first-child { border-top:0; }
+  .choix button.actif { background:#fbeaea; box-shadow: inset 4px 0 0 var(--rouge); }
+  .choix .titre { flex-grow:1; display:flex; flex-direction:column; }
+  .choix .titre b { font-weight:600; }
+  .choix .titre small { font-size:13px; color:var(--doux); }
+  .groupe { padding:10px 14px 4px; font-size:13px; font-weight:600; background:#fff; }
+  .egal { background:#137333; color:#fff; font-size:12px; font-weight:600; padding:4px 8px; border-radius:6px; }
+  .seg { display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0,1fr); gap:4px; background:rgba(0,0,0,.2); padding:4px; border-radius:12px; }
+  .seg button { min-height:44px; border:0; border-radius:9px; background:transparent; color:#fff; font-family:'Barlow Semi Condensed',sans-serif; font-weight:700; font-size:15px; cursor:pointer; }
+  .seg button.actif { background:#fff; color:var(--rouge); }
+  .bloc { display:flex; border-radius:12px; overflow:hidden; }
+  .bloc .lab { width:96px; flex-shrink:0; color:#fff; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; padding:8px; }
+  .bloc .lab b { font-family:'Barlow Semi Condensed',sans-serif; font-size:17px; line-height:1.05; }
+  .bloc .lab small { font-size:12px; margin-top:3px; }
+  .bloc .noms { flex-grow:1; padding:8px 14px; display:flex; flex-direction:column; gap:4px; font-weight:500; }
+  .l-remplace { background:#fbd0a6; margin:0 -8px; padding:2px 8px; border-radius:8px; }
+  .l-partiel { background:#fde6cf; margin:0 -8px; padding:3px 8px; border-radius:8px; display:flex; flex-direction:column; }
+  .l-absent { background:#d93025; color:#fff; margin:0 -8px; padding:2px 8px; border-radius:8px; font-weight:600; }
+  .det { font-size:13px; opacity:.8; font-weight:400; }
+  .bandeau { border-radius:12px; padding:10px 14px; display:flex; align-items:center; justify-content:space-between; gap:10px; }
+  .n-ok { background:var(--ok); color:var(--okT); } .n-moyen { background:var(--moyen); color:var(--moyenT); } .n-ko { background:var(--ko); color:var(--koT); }
+  .heures { display:flex; gap:10px; align-items:center; }
+  select { font:inherit; font-size:17px; min-height:48px; border-radius:12px; border:1.5px solid #d9d5cf; padding:0 10px; background:#fff; flex-grow:1; }
+  .rond { width:92px; height:92px; border-radius:46px; display:flex; align-items:center; justify-content:center; }
+  .centre { text-align:center; align-items:center; }
+  .charge { padding:60px 20px; text-align:center; color:var(--doux); }
+  .erreur { margin:16px; padding:16px; border-radius:14px; background:var(--ko); color:var(--koT); }
+  .compteurs { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; }
+  .compteurs div { border-radius:12px; padding:12px 10px; display:flex; flex-direction:column; gap:2px; }
+  .compteurs b { font-family:'Barlow Semi Condensed',sans-serif; font-size:30px; line-height:1; }
+  .compteurs span { font-size:13px; }
+  .liste { background:#fff; border-radius:12px; display:flex; flex-direction:column; }
+  .liste > div { padding:12px 14px; border-top:1px solid #f0ede8; display:flex; gap:10px; align-items:center; }
+  .liste > div:first-child { border-top:0; }
+  .point { width:10px; height:10px; border-radius:5px; flex-shrink:0; }
+  .lien { background:none; border:0; color:var(--ast1); font:inherit; font-weight:600; cursor:pointer; min-height:44px; }
+  .vide { color:var(--doux); font-size:15px; padding:14px; }
+</style>
+</head>
+<body>
+<div class="app" id="app" data-jeton="<?= jeton ?>"><div class="charge">Chargement…</div></div>
+
+<script>
+  var JETON = String(document.getElementById('app').getAttribute('data-jeton') || '').replace(/[^A-Za-z0-9]/g, '');
+  var ICONE = {
+    retour: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>',
+    suivant: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>',
+    alerte: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.5v.5"/></svg>',
+    ok: '<svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
+    attention: '<svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18v.5"/></svg>'
+  };
+  var S = { accueil: null };          // état de l'appli
+  var app = document.getElementById('app');
+
+  function esc(s) { return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+  function hh(h) { var x = ((h % 24) + 24) % 24; var m = Math.round((x % 1) * 60); return (x < 10 ? '0' : '') + Math.floor(x) + 'h' + (m ? (m < 10 ? '0' : '') + m : ''); }
+  function court(n) { var m = String(n).split(' '); return m[0] + (m[1] ? ' ' + m[1].charAt(0) + '.' : ''); }
+  function charge(txt) { app.innerHTML = '<div class="charge">' + esc(txt || 'Chargement…') + '</div>'; }
+  function erreur(e) { app.innerHTML = '<div class="erreur"><b>Oups.</b><br>' + esc(e && e.message ? e.message : e) + '</div><div class="bas"><button class="btn btn-blanc" onclick="accueil()">Retour à l\'accueil</button></div>'; }
+  function api(nom, args, ok) {
+    var r = google.script.run.withSuccessHandler(ok).withFailureHandler(erreur);
+    r[nom].apply(r, [JETON].concat(args || []));
+  }
+  function entete(titre, retour, style) {
+    return '<header class="' + (style || 'blanc') + '"><button class="retour" aria-label="Retour" onclick="' + retour + '">' + ICONE.retour + '</button>' +
+      '<h1 class="cond" style="font-size:22px">' + esc(titre) + '</h1></header>';
+  }
+  function carteGarde(g, action) {
+    return '<button class="carte garde" onclick="' + action + '">' +
+      '<span class="date"><small>' + esc(g.jourCourt) + '</small><b class="cond">' + esc(g.jourNum) + '</b><small style="text-transform:none;font-weight:400">' + esc(g.mois) + '</small></span>' +
+      '<span class="quoi"><span style="font-weight:600">' + esc(g.libelle) + (g.ferie ? ' · ' + esc(g.ferie) : '') + '</span><span>' + esc(g.horaire) + '</span></span>' +
+      (g.role ? '<span class="badge b-' + esc(g.roleCode) + '">' + esc(g.role) + '</span>' : '') + '</button>';
+  }
+
+  // ---------- Accueil ----------
+  function accueil() {
+    charge();
+    api('apiAccueil', [], function (a) {
+      S.accueil = a;
+      var resp = a.role === 'chef' || a.role === 'adjoint';
+      var h = '<header class="rouge"><div class="cond" style="font-size:15px;letter-spacing:.08em;text-transform:uppercase;opacity:.9">Garde 2 · Pont de Veyle</div>' +
+        '<h1 class="cond" style="font-size:34px;margin-top:6px">Bonjour ' + esc(a.prenom) + '</h1>' +
+        '<div style="opacity:.92;margin-top:4px">' + esc(a.trinome || 'Garde 2') + (a.role === 'chef' ? ' · Chef de garde' : a.role === 'adjoint' ? ' · Adjoint' : '') + '</div></header>';
+      h += '<div class="section"><div class="etiquette">Tes prochaines gardes</div>';
+      h += a.gardes.length ? a.gardes.map(function (g) { return carteGarde(g, "etat('" + g.cle + "')"); }).join('') : '<div class="carte vide">Aucune garde à venir.</div>';
+      h += '</div><div class="bas">' +
+        '<button class="btn btn-rouge" onclick="declarer(false)">' + ICONE.alerte + 'Je ne peux pas assurer une garde</button>' +
+        '<div class="grille2"><button class="btn btn-blanc" onclick="etat(null)">État de la garde</button>' +
+        '<button class="btn btn-blanc" onclick="mesDeclarations()">Mes déclarations</button></div>' +
+        (resp ? '<button class="btn btn-blanc" style="background:#1f1f1f;color:#fff;border:0" onclick="tableau()">Tableau de bord</button>' : '') +
+        (a.urlAgenda ? '<button class="btn btn-blanc" onclick="agenda()">📅 Mes gardes dans mon agenda</button>' : '') +
+        '<a class="lien" style="text-align:center;display:flex;align-items:center;justify-content:center;text-decoration:none" href="' + esc(a.urlPlanning) + '">Ouvrir le planning complet</a></div>';
+      app.innerHTML = h;
+    });
+  }
+
+  // ---------- Agenda ----------
+  function agenda() {
+    var url = S.accueil.urlAgenda, webcal = url.replace(/^https?:/, 'webcal:');
+    var h = entete('Mes gardes dans mon agenda', 'accueil()') + '<div class="section">' +
+      '<div class="carte" style="line-height:1.45">Tes gardes s\'ajoutent dans l\'agenda de ton téléphone, avec ton rôle et une alerte 1 h avant. ' +
+      'Elles se <b>mettent à jour toutes seules</b> (remplacements compris) : à faire une seule fois.</div>' +
+      '<div class="etiquette">iPhone</div>' +
+      '<button class="btn btn-rouge" onclick="copierAgenda()">1 · Copier mon lien d\'agenda</button>' +
+      '<div class="carte" style="font-size:15px;line-height:1.55">2 · Ouvre <b>Réglages</b> → <b>Calendrier</b> → <b>Comptes</b> → <b>Ajouter un compte</b> → <b>Autre</b> → ' +
+      '<b>Ajouter un calendrier avec abonnement</b><br>3 · Colle le lien → <b>Suivant</b> → <b>Enregistrer</b>.' +
+      '<div class="det" style="font-size:13px;margin-top:8px">Conseil : Réglages → Calendrier → Comptes → Récupérer les données → toutes les 15 min.</div></div>' +
+      '<a class="lien" style="display:flex;justify-content:center;align-items:center;text-decoration:none" href="' + esc(webcal) + '">Avec Safari : s\'abonner en un clic</a>' +
+      '<div class="etiquette">Android / Google Agenda</div>' +
+      '<button class="btn btn-blanc" onclick="copierAgenda()">Copier mon lien d\'agenda</button>' +
+      '<div class="carte det" style="font-size:14px;line-height:1.45">Sur un ordinateur : Google Agenda → « Autres agendas » + → « À partir de l\'URL » → colle le lien. ' +
+      'Google met à jour ces agendas toutes les 8 à 24 h : pour l\'immédiat, l\'appli fait foi.</div>' +
+      '<input id="lienAgenda" readonly value="' + esc(url) + '" style="width:100%;font-size:13px;padding:10px;border-radius:10px;border:1px solid #d9d5cf">' +
+      '<div class="carte det" style="font-size:13px">Ce lien est personnel : ne le partage pas.</div></div>';
+    app.innerHTML = h;
+  }
+  function copierAgenda() {
+    var i = document.getElementById('lienAgenda'); i.select(); i.setSelectionRange(0, 9999);
+    try { navigator.clipboard.writeText(i.value).then(function () { alert('Lien copié'); }, function () { document.execCommand('copy'); alert('Lien copié'); }); }
+    catch (e) { document.execCommand('copy'); alert('Lien copié'); }
+  }
+
+  // ---------- État de la garde ----------
+  function etat(cle, onglet) {
+    charge();
+    api('apiEtat', [cle], function (e) {
+      S.etat = e; S.onglet = Math.min(onglet || 0, e.creneaux.length - 1);
+      dessinerEtat();
+    });
+  }
+  function dessinerEtat() {
+    var e = S.etat, c = e.creneaux[S.onglet];
+    var h = '<header class="rouge" style="padding:14px 14px 12px;display:flex;flex-direction:column;gap:12px">' +
+      '<div style="display:flex;align-items:center;justify-content:space-between">' +
+      '<button class="retour" aria-label="Garde précédente" style="color:#fff' + (e.precedent ? '" onclick="etat(\'' + e.precedent + '\')"' : ';opacity:.3" disabled') + '>' + ICONE.retour + '</button>' +
+      '<div style="display:flex;flex-direction:column;align-items:center"><span style="font-size:13px;opacity:.9">' + esc(e.sousTitre) + '</span><span class="cond" style="font-size:24px">' + esc(e.titre) + '</span></div>' +
+      '<button class="retour" aria-label="Garde suivante" style="color:#fff' + (e.suivant ? '" onclick="etat(\'' + e.suivant + '\')"' : ';opacity:.3" disabled') + '>' + ICONE.suivant + '</button></div>';
+    if (e.creneaux.length > 1) {
+      h += '<div class="seg">' + e.creneaux.map(function (x, i) {
+        return '<button class="' + (i === S.onglet ? 'actif' : '') + '" onclick="S.onglet=' + i + ';dessinerEtat()">' + esc(x.onglet.split(' · ')[0]) + '</button>';
+      }).join('') + '</div>';
+    }
+    h += '</header>';
+    h += '<div class="section" style="padding-top:12px"><div style="font-size:14px;color:var(--doux);text-align:center">' + esc(c.onglet) + '</div>' +
+      '<div class="bandeau n-' + c.engins.niveau + '"><span style="font-size:14px;font-weight:600">Engins armés</span><span class="cond" style="font-size:18px">' + esc(c.engins.texte) + '</span></div>';
+    if (c.engins.messages.length) h += '<div class="bandeau n-ko" style="font-size:14px">' + c.engins.messages.map(esc).join('<br>') + '</div>';
+    var couleurs = { POSTE: ['var(--poste)', '#fff6d6', '#3a2a00'], AST1: ['var(--ast1)', '#dce8fb', '#fff'], AST2: ['var(--ast2)', '#e9f1fd', '#fff'], AST3: ['var(--ast3)', '#f1f4fb', '#fff'], STAG: ['var(--stag)', '#e3f4e6', '#fff'] };
+    c.blocs.forEach(function (b) {
+      var col = couleurs[b.code];
+      h += '<div class="bloc" style="background:' + col[1] + '"><div class="lab" style="background:' + col[0] + ';color:' + col[2] + '"><b>' + esc(b.titre) + '</b>' + (b.sous ? '<small>' + esc(b.sous) + '</small>' : '') + '</div><div class="noms">';
+      if (!b.lignes.length) h += '<span class="det">—</span>';
+      b.lignes.forEach(function (l) {
+        if (l.sous) h += '<span class="l-' + l.etat + '">' + l.sous.map(function (s) { return '<span>' + esc(s.texte) + ' <span class="det">' + esc(s.detail) + '</span></span>'; }).join('') + '</span>';
+        else h += '<span class="l-' + l.etat + '">' + (l.etat === 'absent' ? '⛔ ' : '') + esc(l.texte) + (l.detail ? ' <span class="det">' + esc(l.detail) + '</span>' : '') + '</span>';
+      });
+      h += '</div></div>';
+    });
+    h += '</div><div class="bas"><button class="btn btn-blanc" onclick="accueil()">Retour à l\'accueil</button></div>';
+    app.innerHTML = h;
+  }
+
+  // ---------- Déclarer ----------
+  function declarer(pourAutrui) {
+    S.decl = { pourAutrui: pourAutrui, garde: null, absent: null, partiel: false, debut: null, fin: null, remplacant: undefined, cand: null };
+    charge();
+    api('apiGardesADeclarer', [pourAutrui], function (gs) { S.gardes = gs; dessinerChoixGarde(); });
+  }
+  function dessinerChoixGarde() {
+    var h = entete(S.decl.pourAutrui ? 'Déclarer pour quelqu\'un' : 'Je ne peux pas assurer', 'accueil()');
+    h += '<div class="section"><div class="etiquette">1 · Quelle garde ?</div>';
+    h += S.gardes.length ? S.gardes.map(function (g, i) { return carteGarde(g, 'choisirGarde(' + i + ')'); }).join('') : '<div class="carte vide">Aucune garde à venir.</div>';
+    app.innerHTML = h + '</div>';
+  }
+  function choisirGarde(i) {
+    S.decl.garde = S.gardes[i];
+    S.decl.debut = S.decl.garde.debut; S.decl.fin = S.decl.garde.fin;
+    if (S.decl.pourAutrui) {
+      charge();
+      api('apiPersonnesDeGarde', [S.decl.garde.id], function (noms) { S.noms = noms; dessinerChoixAbsent(); });
+    } else chargerCandidats();
+  }
+  function dessinerChoixAbsent() {
+    var g = S.decl.garde;
+    var h = entete('Qui est absent ?', 'dessinerChoixGarde()');
+    h += '<div class="section"><div class="carte"><b>' + esc(g.dateTxt + ' · ' + g.libelle) + '</b><div class="det">' + esc(g.horaire) + '</div></div>' +
+      '<div class="choix">' + S.noms.map(function (n, i) { return '<button onclick="choisirAbsent(' + i + ')"><span class="titre"><b>' + esc(n) + '</b></span></button>'; }).join('') + '</div></div>';
+    app.innerHTML = h;
+  }
+  function choisirAbsent(i) { S.decl.absent = S.noms[i]; chargerCandidats(); }
+  function chargerCandidats() {
+    charge('Recherche des remplaçants…');
+    api('apiCandidats', [S.decl.garde.id, S.decl.absent], function (c) { S.decl.cand = c; S.decl.remplacant = undefined; dessinerFormulaire(); });
+  }
+  function heuresPossibles() { var g = S.decl.garde, out = []; for (var h = g.debut; h <= g.fin; h += 1) out.push(h); return out; }
+  function dessinerFormulaire() {
+    var d = S.decl, g = d.garde, c = d.cand;
+    var h = entete(d.pourAutrui ? 'Déclarer pour ' + court(c.absent) : 'Je ne peux pas assurer', d.pourAutrui ? 'dessinerChoixAbsent()' : 'dessinerChoixGarde()');
+    h += '<div class="section"><div class="etiquette">1 · Garde</div><div class="carte" style="border:2px solid var(--rouge)"><b>' + esc(g.dateTxt + ' · ' + g.libelle) + '</b><div class="det">' +
+      esc(g.horaire) + (g.role && !d.pourAutrui ? ' · tu es ' + esc(g.role) : '') + '</div></div>';
+    h += '<div class="etiquette">2 · Toute la garde ?</div><div class="grille2">' +
+      '<button class="btn ' + (!d.partiel ? 'btn-rouge' : 'btn-blanc') + '" style="font-size:16px" onclick="S.decl.partiel=false;S.decl.debut=S.decl.garde.debut;S.decl.fin=S.decl.garde.fin;dessinerFormulaire()">Oui, ' + esc(g.horaire) + '</button>' +
+      '<button class="btn ' + (d.partiel ? 'btn-rouge' : 'btn-blanc') + '" style="font-size:16px" onclick="S.decl.partiel=true;dessinerFormulaire()">Une partie</button></div>';
+    if (d.partiel) {
+      var hs = heuresPossibles();
+      var opt = function (sel, liste) { return liste.map(function (x) { return '<option value="' + x + '"' + (x === sel ? ' selected' : '') + '>' + hh(x) + '</option>'; }).join(''); };
+      h += '<div class="carte heures"><label for="deb" class="det">De</label><select id="deb" onchange="S.decl.debut=+this.value">' + opt(d.debut, hs.slice(0, -1)) + '</select>' +
+        '<label for="fin" class="det">à</label><select id="fin" onchange="S.decl.fin=+this.value">' + opt(d.fin, hs.slice(1)) + '</select></div>';
+    }
+    h += '<div class="etiquette">3 · ' + (c.estStagiaire ? 'Un autre stagiaire vient ?' : 'Qui te remplace ?') + '</div><div class="choix">';
+    var ligne = function (p, i, egal) {
+      return '<button class="' + (d.remplacant === p.nom ? 'actif' : '') + '" onclick="S.decl.remplacant=' + JSON.stringify(p.nom).replace(/"/g, '&quot;') + ';dessinerFormulaire()">' +
+        '<span class="titre"><b>' + esc(p.nom) + '</b><small' + (egal ? '' : ' style="color:#8a5300"') + '>' + esc(p.info) + '</small></span>' + (egal && !c.estStagiaire ? '<span class="egal">Égal</span>' : '') + '</button>';
+    };
+    if (c.egaux.length && !c.estStagiaire) h += '<div class="groupe" style="color:#137333">Mêmes compétences</div>';
+    h += c.egaux.map(function (p, i) { return ligne(p, i, true); }).join('');
+    if (c.autres.length) h += '<div class="groupe" style="color:#8a5300;border-top:1px solid #f0ede8">Moins qualifiés</div>' + c.autres.map(function (p, i) { return ligne(p, i, false); }).join('');
+    if (c.echanges && c.echanges.length) h += '<div class="groupe" style="color:#5b3fa8;border-top:1px solid #f0ede8">🔄 Échanger ta place avec un collègue de garde</div>' +
+      c.echanges.map(function (p) {
+        return '<button class="' + (d.remplacant === p.nom ? 'actif' : '') + '" onclick="S.decl.remplacant=' + JSON.stringify(p.nom).replace(/"/g, '&quot;') + ';dessinerFormulaire()">' +
+          '<span class="titre"><b>' + esc(p.nom) + '</b><small style="color:#5b3fa8">' + esc(p.info) + '</small></span><span class="egal" style="background:#5b3fa8">Échange</span></button>';
+      }).join('');
+    h += '<button class="' + (d.remplacant === '' ? 'actif' : '') + '" onclick="S.decl.remplacant=\'\';dessinerFormulaire()"><span class="titre"><b>' + (c.estStagiaire ? 'Personne' : 'Pas encore trouvé') + '</b><small>' +
+      (c.estStagiaire ? 'Pas de remplacement obligatoire' : 'L\'absence est notée, la case passe en rouge') + '</small></span></button></div></div>';
+    var pret = d.remplacant !== undefined && (!d.partiel || d.fin > d.debut);
+    h += '<div class="bas" style="background:#fff;border-top:1px solid var(--ligne);margin-top:16px">' +
+      (pret ? '<div class="det" style="font-size:14px">' + (d.remplacant && (c.echanges || []).some(function (x) { return x.nom === d.remplacant; }) ? '🔄 ' + esc(court(c.absent)) + ' et ' + esc(court(d.remplacant)) + ' échangent leurs places'
+        : d.remplacant ? esc(d.remplacant) + ' remplace ' + esc(court(c.absent)) : esc(court(c.absent)) + ' absent, sans remplaçant') + ' · ' + esc(g.dateTxt) + ' ' + esc(d.partiel ? hh(d.debut) + ' – ' + hh(d.fin) : g.horaire) + '</div>' : '') +
+      '<button class="btn btn-rouge" ' + (pret ? 'onclick="valider()"' : 'disabled') + '>Valider</button></div>';
+    app.innerHTML = h;
+    window.scrollTo(0, document.body.scrollHeight > 1200 ? window.scrollY : 0);
+  }
+  function valider() {
+    var d = S.decl;
+    charge('Enregistrement…');
+    api('apiDeclarer', [{ id: d.garde.id, absent: d.pourAutrui ? d.cand.absent : null, remplacant: d.remplacant, debut: d.partiel ? d.debut : null, fin: d.partiel ? d.fin : null }], function (r) {
+      var ok = r.niveau === 'ok';
+      var h = '<div class="section centre" style="padding-top:64px"><div class="rond" style="background:' + (ok ? '#137333' : r.niveau === 'ko' ? '#d93025' : '#c27c0e') + '">' + (ok ? ICONE.ok : ICONE.attention) + '</div>' +
+        '<h1 class="cond" style="font-size:30px;margin-top:10px">' + (ok ? 'C\'est enregistré' : 'Enregistré, mais attention') + '</h1>' +
+        '<p style="margin:0;font-size:17px;line-height:1.4">' + (r.echange ? '🔄 ' + esc(court(r.absent)) + ' et ' + esc(court(r.remplacant)) + ' ont échangé leurs places'
+          : r.remplacant ? esc(r.remplacant) + ' remplace ' + esc(court(r.absent)) : esc(court(r.absent)) + ' absent') + '<br><b>' + esc(r.quand) + '</b></p></div>' +
+        '<div class="section"><div class="carte" style="display:flex;flex-direction:column;gap:10px"><div class="etiquette" style="margin:0">Engins de la garde</div>' +
+        '<div class="bandeau n-' + r.engins.niveau + '"><span class="cond" style="font-size:18px">' + esc(r.engins.texte) + '</span></div>' +
+        (r.engins.messages.length ? '<div class="det">' + r.engins.messages.map(esc).join('<br>') + '</div>' : '') +
+        '<div class="det">' + esc(r.statut) + '</div><div class="det">Les chefs de trinôme sont prévenus par e-mail.</div></div></div>' +
+        '<div class="bas"><button class="btn btn-rouge" onclick="accueil()">Retour à l\'accueil</button><button class="lien" onclick="etat(\'' + d.garde.cle + '\')">Voir l\'état de la garde</button></div>';
+      app.innerHTML = h;
+    });
+  }
+
+  // ---------- Mes déclarations ----------
+  function mesDeclarations() {
+    charge();
+    api('apiMesDeclarations', [], function (ls) {
+      S.decls = ls;
+      var h = entete('Mes déclarations', 'accueil()') + '<div class="section">';
+      if (!ls.length) h += '<div class="carte vide">Aucune déclaration à venir.</div>';
+      ls.forEach(function (x, i) {
+        h += '<div class="carte" style="display:flex;flex-direction:column;gap:6px"><b>' + esc(x.date) + ' · ' + esc(x.creneau) + (x.horaire ? ' ' + esc(x.horaire) : '') + '</b>' +
+          '<span>' + esc(x.absent) + (x.remplacant ? ' → ' + esc(x.remplacant) : ' · pas de remplaçant') + '</span>' +
+          (x.statut ? '<span class="det">' + esc(x.statut) + '</span>' : '') +
+          '<button class="btn btn-blanc" style="min-height:46px" onclick="annuler(' + i + ')">' + (x.moi ? 'Je reprends ma garde' : 'Annuler cette déclaration') + '</button></div>';
+      });
+      app.innerHTML = h + '</div>';
+    });
+  }
+  function annuler(i) {
+    var x = S.decls[i];
+    if (!confirm('Annuler : ' + x.absent + ' reprend la garde du ' + x.date + ' ?')) return;
+    charge('Annulation…');
+    api('apiAnnuler', [x.ligne, x.cle, x.absent], function () { mesDeclarations(); });
+  }
+
+  // ---------- Tableau de bord ----------
+  function tableau() {
+    charge();
+    api('apiTableauBord', [], function (t) {
+      var h = '<header class="noir"><button class="retour" aria-label="Retour" onclick="accueil()" style="color:#fff">' + ICONE.retour + '</button>' +
+        '<div><div style="font-size:13px;opacity:.8">Chef de garde et adjoint</div><h1 class="cond" style="font-size:22px">Tableau de bord</h1></div></header>';
+      h += '<div class="section"><div class="compteurs">' +
+        '<div class="n-ko"><b>' + t.nonRemplaces + '</b><span>non remplacé' + (t.nonRemplaces > 1 ? 's' : '') + '</span></div>' +
+        '<div class="n-moyen"><b>' + t.sousArmes + '</b><span>sous-armé' + (t.sousArmes > 1 ? 's' : '') + '</span></div>' +
+        '<div style="background:#fff"><b>' + t.nbMois + '</b><span>déclarations ce mois</span></div></div>';
+      h += '<div class="etiquette">À traiter</div><div class="liste">';
+      h += t.aTraiter.length ? t.aTraiter.map(function (a) {
+        return '<div><span class="point" style="background:' + (a.niveau === 'ko' ? '#d93025' : '#e8a33d') + '"></span><span style="flex-grow:1;display:flex;flex-direction:column;gap:2px"><b>' + esc(a.quand) + '</b><span style="font-size:14px">' + esc(a.texte) + '</span>' +
+          (a.detail ? '<span class="det" style="color:var(--koT)">' + esc(a.detail) + '</span>' : '') + '</span><button class="lien" onclick="etat(\'' + a.cle + '\')">Voir</button></div>';
+      }).join('') : '<div class="vide">Rien à signaler, toutes les gardes sont armées.</div>';
+      h += '</div><div class="etiquette">Dernières déclarations</div><div class="liste">';
+      h += t.dernieres.length ? t.dernieres.map(function (x) { return '<div style="justify-content:space-between;font-size:14px"><b>' + esc(x.texte) + '</b><span class="det">' + esc(x.quand) + '</span></div>'; }).join('') : '<div class="vide">Aucune déclaration.</div>';
+      h += '</div></div><div class="bas"><button class="btn btn-rouge" onclick="declarer(true)">Déclarer pour quelqu\'un</button>' +
+        '<a class="btn btn-blanc" href="' + esc(t.urlPlanning) + '">Ouvrir le planning complet</a></div>';
+      app.innerHTML = h;
+    });
+  }
+
+  if (!JETON) erreur('Ce lien est incomplet. Utilise le lien personnel envoyé par le chef de garde.');
+  else accueil();
+</script>
+</body>
+</html>
