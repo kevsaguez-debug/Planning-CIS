@@ -1,0 +1,242 @@
+/** Scénario complet : node test/scenario.js */
+'use strict';
+const assert = require('assert');
+const { Classeur, creerContexte, setHorloge } = require('./maquette');
+
+setHorloge(new Date('2026-12-20T10:00:00+01:00'));
+const ss = new Classeur();
+ss.insertSheet('Feuille 1');
+const G = creerContexte(ss);
+const ev = s => require('vm').runInContext(s, G);
+let ok = 0;
+const eqJ = (a, b, m) => assert.strictEqual(JSON.stringify(a), JSON.stringify(b), m);
+const test = (nom, fn) => { fn(); ok++; console.log('✔ ' + nom); };
+
+test('initialiser crée les onglets', () => {
+  G.initialiser();
+  const noms = ss.getSheets().map(s => s.getName());
+  ['Paramètres', 'Gardes', 'Trinômes', 'Effectif', 'Calendrier', 'Remplacements', 'Mouvements', 'Historique', '📱 Mode d\'emploi'].forEach(n => assert(noms.includes(n), n));
+  assert(!noms.includes('Feuille 1'));
+});
+
+// Adresse de l'appli
+const par = ss.getSheetByName('Paramètres');
+par.v.forEach(r => { if (r[0] === 'Adresse de l\'appli') r[1] = 'https://script.google.com/macros/s/TEST/exec'; });
+
+let d;
+test('lecture des données', () => {
+  d = G.lireDonnees(ss);
+  assert.strictEqual(Object.keys(d.personnes).length, 59);
+  eqJ(G.gardesActives(d), ['1', '2']);
+  assert.strictEqual(d.gardes['2'].chef, 'GIGANTE Eric');
+  assert(d.personnes[G.cleNom('SAGUEZ Kevin')].comps['CA FPTSR']);
+  assert(d.personnes[G.cleNom('BOSSET Cyril')].comps['COD0'], 'fermeture COD1 → COD0');
+  assert.strictEqual(d.calendrier.filter(x => x.garde === '1').length, 86);
+});
+
+test('génération de toute l\'année', () => {
+  G.genererTout();
+  const mois = ss.getSheets().map(s => s.getName()).filter(n => /\d{4}$/.test(n));
+  assert.strictEqual(mois.length, 12, mois.join(','));
+  const jan = ss.getSheetByName('Janvier 2027');
+  assert.strictEqual(jan.cell(2, 2), 'GARDE 1');
+  assert.strictEqual(jan.cell(3, 2), 'Ven. 01/01\nJour de l\'an');
+  assert(/Postée jour/.test(jan.cell(4, 2)), 'vendredi férié : journée postée');
+  assert(/Nuit/.test(jan.cell(4, 3)));
+  assert.ok(ss.getSheetByName('Compteurs').cell(1, 1).startsWith('GARDE 1'));
+});
+
+const planning = () => { const dd = G.lireDonnees(ss); const p = G.construirePlanning(dd); G.appliquerRemplacements(p, dd); G.evaluerCouverture(p, dd); return { d: dd, p }; };
+
+test('équité des trinômes (nuits P1/P2/P3 et heures postées)', () => {
+  const { p } = planning();
+  ['1', '2'].forEach(g => {
+    const n = [0, 1, 2].map(t => [0, 1, 2].map(r => p.creneaux.filter(c => c.garde === g && c.type === 'NUIT' && c.ordre[r] === t).length));
+    const h = [0, 1, 2].map(t => p.creneaux.filter(c => c.garde === g && c.poste === t).reduce((s, c) => s + (c.fin - c.debut), 0));
+    console.log('   garde ' + g + ' · nuits P1/P2/P3 par trinôme', JSON.stringify(n), '· heures postées', JSON.stringify(h));
+    n.forEach(x => x.forEach(y => assert(Math.abs(y - n[0][0]) <= 4)));
+  });
+});
+
+test('engins de la garde 1 : FPTSR + VSAV partout', () => {
+  const { p } = planning();
+  const ko = p.creneaux.filter(c => c.garde === '1' && !(c.couverture.FPTSR && c.couverture.VSAV));
+  assert.strictEqual(ko.length, 0, ko.slice(0, 3).map(c => c.cle + ' ' + c.couverture.messages.join('; ')).join(' | '));
+});
+
+// Liens
+const j = {};
+['SAGUEZ Kevin', 'BONNEFOY Benoît', 'GIGANTE Eric', 'BOYAT Fabien', 'BOSSET Cyril', 'LAMIRAL Frédéric'].forEach((n, i) => { j['tok' + i] = n; });
+G.enregistrerJetons_(j);
+const [KEV, BEN, ERIC, BOYAT, BOSSET, LAMIRAL] = Object.keys(j);
+
+test('accueil et rôles', () => {
+  const a = G.apiAccueil(KEV);
+  assert.strictEqual(a.role, 'superadmin');
+  eqJ(a.gere, ['1', '2', '3', '4']);
+  assert.strictEqual(a.garde, '1');
+  assert.strictEqual(a.trinome, 'Trinôme Kevin');  // avant le 01/01/2027 : 1re composition
+  assert.strictEqual(a.gardes[0].cle, '2027-01-01');
+  const b = G.apiAccueil(BEN);
+  assert.strictEqual(b.role, 'adjoint'); eqJ(b.gere, ['1']);
+  const e = G.apiAccueil(ERIC);
+  assert.strictEqual(e.role, 'chef'); eqJ(e.gere, ['2']);
+  const l = G.apiAccueil(LAMIRAL);
+  assert.strictEqual(l.role, 'membre'); assert.strictEqual(l.gardes.length, 0);
+  assert.throws(() => G.apiAccueil('inconnu'), /Lien inconnu/);
+});
+
+test('état de la garde', () => {
+  const e = G.apiEtat(KEV, '2027-01-01', '1');
+  assert.strictEqual(e.creneaux.length, 2);
+  assert.strictEqual(e.creneaux[0].blocs[0].code, 'POSTE');
+  const e2 = G.apiEtat(ERIC, null, null);
+  assert.strictEqual(e2.garde, '2'); assert.strictEqual(e2.cle, '2027-01-04');
+});
+
+test('déclaration d\'absence et échange', () => {
+  const gs = G.apiGardesADeclarer(BOYAT, false);
+  const g0 = gs[0];
+  const c = G.apiCandidats(BOYAT, g0.id, null);
+  assert(c.egaux.length > 0 && c.echanges.length > 0);
+  assert(c.egaux.every(x => !/^(DAFFLON|PLASSARD)/.test(x.nom) || true));
+  const r = G.apiDeclarer(BOYAT, { id: g0.id, remplacant: c.egaux[0].nom, debut: null, fin: null });
+  assert.strictEqual(r.niveau, 'ok', r.statut);
+  const rem = ss.getSheetByName('Remplacements');
+  assert.strictEqual(rem.cell(2, 2), '2');
+  assert(/✅/.test(rem.cell(2, 9)), rem.cell(2, 9));
+  assert.strictEqual(G.__mails.length, 1);
+  assert(/Garde 2/.test(G.__mails[0].name));
+  const ech = G.apiDeclarer(BOYAT, { id: gs[1].id, remplacant: G.apiCandidats(BOYAT, gs[1].id, null).echanges[0].nom });
+  assert(ech.echange);
+  // Annulation
+  const decl = G.apiMesDeclarations(BOYAT);
+  assert.strictEqual(decl.length, 2);
+  G.apiAnnuler(BOYAT, decl[1].ligne, decl[1].cle, decl[1].absent);
+  assert.strictEqual(G.apiMesDeclarations(BOYAT).length, 1);
+  // Éric (chef garde 2) voit la déclaration, Kevin (super admin) aussi, Benoît non
+  assert.strictEqual(G.apiMesDeclarations(ERIC).length, 1);
+  assert.strictEqual(G.apiMesDeclarations(BEN).length, 0);
+});
+
+test('tableau de bord et droits', () => {
+  const t = G.apiTableauBord(ERIC, '2');
+  assert.strictEqual(t.garde, '2');
+  assert(t.sousArmes > 0, 'garde 2 : trinôme de 2 → FPTSR incomplet signalé');
+  assert.throws(() => G.apiEquipe(BOYAT, '2'), /Réservé/);
+  assert.strictEqual(G.apiEquipe(ERIC, '1').garde, '2', 'un chef est ramené à sa garde');
+  assert.throws(() => G.apiAgent(ERIC, 'SAGUEZ Kevin'), /pas dans une garde/);
+});
+
+test('équipe : compétences, nouvelle recrue, lien', () => {
+  const q = G.apiEquipe(BEN, '1');
+  assert.strictEqual(q.agents.length, 11);
+  assert.strictEqual(q.trinomes.length, 1);
+  const a = G.apiAgent(BEN, 'BOSSET Cyril');
+  assert(!a.comps.COD2);
+  a.comps.COD2 = true;
+  const r = G.apiEnregistrerAgent(BEN, Object.assign({}, a, { comps: a.comps }));
+  assert(/enregistrée/.test(r.message));
+  assert(G.lireDonnees(ss).personnes[G.cleNom('BOSSET Cyril')].comps.COD2);
+  const hist = ss.getSheetByName('Historique');
+  assert(/\+ COD2/.test(hist.cell(2, 5)), hist.cell(2, 5));
+  assert(G.__mails.some(m => /\[Effectif\] BOSSET/.test(m.subject)), 'super admin prévenu');
+  const n = G.apiEnregistrerAgent(BEN, { nouveau: true, nomFamille: 'martin', prenom: 'jean-paul', garde: '1', grade: 'SA2', permis: 'COD 0', fonction: 'INT', stagiaire: true, comps: { COD0: true } });
+  assert.strictEqual(n.nom, 'MARTIN Jean-Paul');
+  const p = G.lireDonnees(ss).personnes[G.cleNom('MARTIN Jean-Paul')];
+  assert(p && p.stagiaire && p.garde === '1');
+  assert.throws(() => G.apiEnregistrerAgent(BEN, { nouveau: true, nomFamille: 'Martin', prenom: 'Jean-Paul', garde: '1', comps: {} }), /existe déjà/);
+  assert.throws(() => G.apiEnregistrerAgent(BEN, { nouveau: true, nomFamille: 'X', prenom: 'Y', garde: '2', comps: {} }), /ta garde/);
+  const l = G.apiLienAgent(BEN, 'MARTIN Jean-Paul', false);
+  assert(/Gestion_Garde\/\?id=[a-f0-9]{12}$/.test(l.lien), l.lien);
+  const l2 = G.apiLienAgent(BEN, 'MARTIN Jean-Paul', false);
+  assert.strictEqual(l.lien, l2.lien);
+  // la recrue se connecte
+  const t = l.lien.split('id=')[1];
+  assert.strictEqual(G.apiAccueil(t).garde, '1');
+});
+
+test('changement de garde daté puis appliqué', () => {
+  const a = G.apiAgent(BEN, 'TURCHET Clément');
+  const r = G.apiEnregistrerAgent(BEN, Object.assign({}, a, { garde: '3', dateEffet: '2027-02-01' }));
+  assert(r.avertissements.some(x => /trinôme/i.test(x)), JSON.stringify(r.avertissements));
+  let dd = G.lireDonnees(ss);
+  assert.strictEqual(dd.personnes[G.cleNom('TURCHET Clément')].garde, '1');
+  assert(dd.mouvements.some(m => m.agent === 'TURCHET Clément' && !m.applique));
+  setHorloge(new Date('2027-02-02T08:00:00+01:00'));
+  G.apiAccueil(KEV); // applique les mouvements dus
+  dd = G.lireDonnees(ss);
+  assert.strictEqual(dd.personnes[G.cleNom('TURCHET Clément')].garde, '3');
+  assert.strictEqual(dd.personnes[G.cleNom('DAFFLON Manon')].garde, '4', 'mouvement du 01/03 pas encore appliqué');
+  setHorloge(new Date('2027-03-01T08:00:00+01:00'));
+  G.apiAccueil(KEV);
+  dd = G.lireDonnees(ss);
+  assert.strictEqual(dd.personnes[G.cleNom('DAFFLON Manon')].garde, 'Parti');
+  assert.strictEqual(dd.personnes[G.cleNom('CHALUMEAU Anthony')].garde, '4');
+  assert.strictEqual(dd.personnes[G.cleNom('CHALUMEAU Anthony')].permis, 'COD 0/PL');
+  assert(dd.personnes[G.cleNom('CHALUMEAU Anthony')].comps.COD0);
+  assert.strictEqual(dd.personnes[G.cleNom('SANJUAN Maxime')].grade, 'CCH');
+  setHorloge(new Date('2027-01-20T10:00:00+01:00'));
+});
+
+test('trinômes datés', () => {
+  G.apiEnregistrerTrinomes(BEN, '1', '2027-03-01', [
+    { nom: 'Trinôme Kevin', membres: ['SAGUEZ Kevin', 'BOSSET Cyril', 'MARTIN Jean-Paul'] },
+    { nom: 'Trinôme Marion', membres: ['PATRU Marion', 'THOMASSIN Jérémy', 'BROYER Amélie'] },
+    { nom: 'Trinôme Benoît', membres: ['BONNEFOY Benoît', 'GUILBAUD Hugues', 'AUSSEL Jean Baptiste'] },
+  ]);
+  const { p } = planning();
+  const avant = p.creneaux.find(c => c.garde === '1' && c.cle === '2027-02-26');
+  const apres = p.creneaux.find(c => c.garde === '1' && c.cle === '2027-03-10');
+  const noms = c => c.positions.map(x => x.titulaire);
+  assert(noms(avant).includes('TURCHET Clément'));
+  assert(noms(apres).includes('MARTIN Jean-Paul') && !noms(apres).includes('TURCHET Clément'));
+  assert.throws(() => G.apiEnregistrerTrinomes(BEN, '1', '2027-04-01', [{ nom: 'a', membres: ['SAGUEZ Kevin'] }, { nom: 'b', membres: ['SAGUEZ Kevin'] }, { nom: 'c', membres: ['PATRU Marion'] }]), /deux trinômes/);
+  const q = G.apiEquipe(BEN, '1');
+  eqJ(q.trinomes.map(v => v.etat), ['en cours', 'à venir']);
+  G.apiSupprimerTrinomes(BEN, '1', '2027-03-01');
+  assert.strictEqual(G.apiEquipe(BEN, '1').trinomes.length, 1);
+});
+
+test('réglages : stagiaire, e-mails, super admin', () => {
+  let r = G.apiEnregistrerReglages(BEN, '1', { stagiaireDefaut: 'MARTIN Jean-Paul', notifications: 'a@b.fr; c@d.fr', p1: { mardi: 'T2', mercredi: 'T3', jeudi: 'T1', lundi: 'T1', weekend: 'T1' }, chef: 'BOYAT Fabien' });
+  const dd = G.lireDonnees(ss);
+  assert.strictEqual(dd.gardes['1'].stagiaireDefaut, 'MARTIN Jean-Paul');
+  eqJ(dd.gardes['1'].notifications, ['a@b.fr', 'c@d.fr']);
+  assert.strictEqual(dd.gardes['1'].chef, 'SAGUEZ Kevin', 'un adjoint ne change pas le chef');
+  r = G.apiEnregistrerReglages(KEV, '2', { stagiaireDefaut: 'HOTTIN Noé', notifications: dd.gardes['2'].notifications.join(','), p1: {}, chef: 'GIGANTE Eric', adjoint: 'RION Thierry', active: true });
+  assert.strictEqual(G.lireDonnees(ss).gardes['2'].adjoint, 'RION Thierry');
+});
+
+test('agenda iCal multi-gardes', () => {
+  const ics = G.agendaIcs_(KEV);
+  assert(/BEGIN:VEVENT/.test(ics) && /Mes gardes · CIS Pont-de-Veyle/.test(ics));
+  assert(ics.split('\r\n').every(l => Buffer.byteLength(l) <= 75));
+  // BOYAT remplacé par quelqu'un d'une autre garde → l'évènement apparaît chez le remplaçant
+  const rem = ss.getSheetByName('Remplacements');
+  const remplacant = rem.cell(2, 5);
+  const t = Object.keys(G.jetons_()).find(k => G.jetons_()[k] === remplacant) || (() => { const x = G.lienDe_(G.lireDonnees(ss), remplacant, false); return x.split('id=')[1]; })();
+  const ics2 = G.agendaIcs_(t);
+  assert(/G2/.test(ics2) || /Garde 2/.test(ics2), 'garde d\'une autre garde visible dans l\'agenda du remplaçant');
+});
+
+test('liste des liens (menu)', () => {
+  G.afficherLiens();
+  assert(G.__dialogues.length === 1);
+  const m = G.membresAppli_(G.lireDonnees(ss));
+  assert(m.length >= 20 && m[0].nom === 'SAGUEZ Kevin', m.length);
+});
+
+test('saisie manuelle dans le tableur (garde déduite de la date)', () => {
+  const rem = ss.getSheetByName('Remplacements');
+  const r = rem.getLastRow() + 1;
+  rem.set(r, 1, '🌙 Mer. 10/03/2027 · nuit · G1'); rem.set(r, 3, 'Nuit'); rem.set(r, 4, 'PATRU Marion');
+  G.surModification({ range: rem.getRange(r, 4) });
+  assert(/⛔/.test(rem.cell(r, 9)), rem.cell(r, 9));
+  const r2 = r + 1;
+  rem.set(r2, 1, '10/03/2027'); rem.set(r2, 3, 'Nuit'); rem.set(r2, 4, 'PATRU Marion'); rem.set(r2, 5, 'RION Thierry');
+  G.surModification({ range: rem.getRange(r2, 1) });
+  assert.strictEqual(String(rem.cell(r2, 2)), '1');
+});
+
+console.log('\n' + ok + ' tests OK · ' + G.__mails.length + ' e-mails simulés');

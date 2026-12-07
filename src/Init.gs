@@ -1,0 +1,570 @@
+/**
+ * INITIALISATION, DONNÉES DE DÉPART, MOUVEMENTS ET HISTORIQUE
+ * ------------------------------------------------------------------
+ * « Initialiser le classeur » crée les onglets pré-remplis pour 2027
+ * (n'écrase jamais un onglet existant, sauf le mode d'emploi).
+ */
+
+function initialiser() {
+  const ss = SpreadsheetApp.getActive();
+  if (!estProprietaire(ss)) return;
+  const crees = [];
+  // Effectif d'abord : les listes déroulantes de noms des autres onglets pointent dessus.
+  const etapes = [
+    [ONGLET.EFFECTIF, initEffectif], [ONGLET.PARAM, initParametres], [ONGLET.GARDES, initGardes], [ONGLET.TRI, initTrinomes],
+    [ONGLET.CAL, initCalendrier], [ONGLET.REMP, initRemplacements], [ONGLET.MVT, initMouvements], [ONGLET.HIST, initHistorique],
+  ];
+  etapes.forEach(function (e) { if (!ss.getSheetByName(e[0])) { e[1](ss); crees.push(e[0]); } });
+  const ancienne = ss.getSheetByName(ONGLET.NOTICE);
+  if (ancienne) ss.deleteSheet(ancienne);
+  initNotice(ss);
+  // Ordre des onglets
+  [ONGLET.PARAM, ONGLET.GARDES, ONGLET.TRI, ONGLET.EFFECTIF, ONGLET.CAL, ONGLET.NOTICE, ONGLET.REMP, ONGLET.MVT, ONGLET.HIST].forEach(function (n, i) {
+    const sh = ss.getSheetByName(n);
+    if (sh) { ss.setActiveSheet(sh); ss.moveActiveSheet(i + 1); }
+  });
+  // Onglet vide créé avec le classeur (« Feuille 1 ») : supprimé
+  ss.getSheets().forEach(function (sh) {
+    if (/^(Feuille|Sheet) ?1$/.test(sh.getName()) && sh.getLastRow() === 0 && ss.getSheets().length > 1) ss.deleteSheet(sh);
+  });
+  appliquerListesRemplacements(ss);
+  installerDeclencheurs();
+  ss.toast(crees.length ? 'Onglets créés : ' + crees.join(', ') + '. Lancez ensuite « Générer toute l\'année ».' : 'Tous les onglets existent déjà.', '🚒 Planning', 10);
+}
+
+// ======================= DONNÉES DE DÉPART 2027 ===================
+
+const INIT = {
+  annee: 2027,
+  // [Garde, Actif, Chef, Adjoint, Stagiaire par défaut, P1 mar, mer, jeu, 1er lundi, 1er WE, notifications]
+  gardes: [
+    ['1', true, 'SAGUEZ Kevin', 'BONNEFOY Benoît', 'GRANGER Noé', 'T2', 'T3', 'T1', 'T1', 'T1', 'kevsaguez@gmail.com'],
+    ['2', true, 'GIGANTE Eric', '', 'HOTTIN Noé', 'T2', 'T3', 'T1', 'T1', 'T1', 'ericgigante85@gmail.com, FabienBoyat@gmail.com, marydus16@gmail.com'],
+    ['3', false, '', '', '', 'T2', 'T3', 'T1', 'T1', 'T1', ''],
+    ['4', false, '', '', '', 'T2', 'T3', 'T1', 'T1', 'T1', ''],
+  ],
+  // [Garde, À partir du, Trinôme, Nom affiché, Membre 1 (CA), Membre 2, Membre 3] — propositions à valider par les chefs
+  trinomes: [
+    ['1', '2027-01-01', 'T1', 'Trinôme Kevin', 'SAGUEZ Kevin', 'BOSSET Cyril', 'TURCHET Clément'],
+    ['1', '2027-01-01', 'T2', 'Trinôme Marion', 'PATRU Marion', 'THOMASSIN Jérémy', 'BROYER Amélie'],
+    ['1', '2027-01-01', 'T3', 'Trinôme Benoît', 'BONNEFOY Benoît', 'GUILBAUD Hugues', 'AUSSEL Jean Baptiste'],
+    ['2', '2027-01-01', 'T1', 'Trinôme Thierry', 'RION Thierry', 'PAQUELIER Fabien', 'GONNARD-BOURGEOIS Victor'],
+    ['2', '2027-01-01', 'T2', 'Trinôme Éric', 'GIGANTE Eric', 'DUSSOULIER Marylène', 'BONNET Charline'],
+    ['2', '2027-01-01', 'T3', 'Trinôme Fabien', 'BOYAT Fabien', 'GUILLOT Marie', ''],
+  ],
+  // [Garde, Grade, Nom, Permis, Fonction, Stagiaire, cases (ORDRE_CASES : CA FPTSR, CA EPC, CA VSAV, CE, COD0, COD1, COD2, COD6), Remarque]
+  // Tableau officiel « Équipe de garde » du 01/01/2027 + cases corrigées dans le fichier garde 2.
+  effectif: [
+    ['1', 'ADC', 'SAGUEZ Kevin', 'COD TE', 'CA-TE', 0, '11111101', ''],
+    ['1', 'SCH', 'BONNEFOY Benoît', 'COD 0', 'CA SR/MEA', 0, '01111000', ''],
+    ['1', 'ADC', 'PATRU Marion', 'COD 0', 'CA-TE', 0, '11111000', ''],
+    ['1', 'SCH', 'GUILBAUD Hugues', 'COD 0', 'CA SR/MEA', 0, '01111000', ''],
+    ['1', 'SCH', 'THOMASSIN Jérémy', 'COD TE', 'CA MEA', 0, '01111101', ''],
+    ['1', 'CCH', 'AUSSEL Jean Baptiste', 'COD 0', 'CE', 0, '00011000', ''],
+    ['1', 'CPL', 'BOSSET Cyril', 'COD TE', 'CE', 0, '00011101', ''],
+    ['1', 'CPL', 'BROYER Amélie', 'COD 0/PL', 'CE', 0, '00011000', ''],
+    ['1', 'SA1', 'TURCHET Clément', 'COD NO', 'INC/MEA', 0, '00000000', ''],
+    ['1', 'SA2', 'GRANGER Noé', '', 'PS', 1, '00000000', ''],
+    ['1', 'ISP', 'MICHEL Valérie', 'COD 0', 'SAP', 0, '00001000', ''],
+    ['2', 'LTN', 'RION Thierry', 'COD TE', 'CA-TE', 0, '11111101', ''],
+    ['2', 'ADC', 'GIGANTE Eric', 'COD 0', 'CA-TE', 0, '11111000', ''],
+    ['2', 'SCH', 'DUSSOULIER Marylène', 'COD 0', 'CA MEA', 0, '01111000', ''],
+    ['2', 'SGT', 'BOYAT Fabien', 'COD TE', 'CA MEA', 0, '01111111', ''],
+    ['2', 'SGT', 'BONNET Charline', 'COD 0', 'CA SUAP', 0, '00111000', ''],
+    ['2', 'CCH', 'PAQUELIER Fabien', 'COD TE', 'CE', 0, '00011111', ''],
+    ['2', 'CPL', 'GONNARD-BOURGEOIS Victor', 'COD NO', 'CE', 0, '00010000', ''],
+    ['2', 'SA1', 'GUILLOT Marie', 'COD 0', 'FI', 0, '00001000', ''],
+    ['2', 'SA2', 'GILLIER Vincent', '', 'PS', 1, '00000000', ''],
+    ['2', 'SA2', 'HOTTIN Noé', '', 'INT', 1, '00000000', ''],
+    ['2', 'ISP', 'BAS Frédéric', 'COD 0', 'SAP', 0, '00001000', ''],
+    ['3', 'ADC', 'LAMIRAL Frédéric', 'COD TE', 'CA-TE', 0, '11111101', ''],
+    ['3', 'ADJ', 'GARAUDE Cyril', 'COD TE', 'CA-TE', 0, '11111101', ''],
+    ['3', 'SCH', 'MESSON Sylvie', 'COD 0', 'CA 1E', 0, '00111000', ''],
+    ['3', 'SGT', 'BALZANO Luca', 'COD TE', 'CA MEA', 0, '01111101', ''],
+    ['3', 'CCH', 'DUPAIX Austine', 'COD 0', 'CE', 0, '00011000', ''],
+    ['3', 'CPL', 'TURCHET Valentin', 'COD 0/PL', 'CE', 0, '00011000', ''],
+    ['3', 'SA1', 'ARTERO Yanis', 'COD NO', 'CE', 0, '00010000', ''],
+    ['3', 'SA1', 'CHALUMEAU Anthony', 'COD NO/PL', 'FI', 0, '00000000', ''],
+    ['3', 'CAP', 'VEUILLET Elliot', 'COD 0', 'FI', 0, '00001000', ''],
+    ['3', 'SA1', 'COLOMBIER Mathis', 'COD NO', 'INC/MEA', 0, '00000000', ''],
+    ['3', 'SA2', 'BERNOLLIN Eva', '', 'PS', 1, '00000000', ''],
+    ['3', 'ISP', 'BRUNET Nicolas', '', 'PS', 0, '00000000', ''],
+    ['4', 'ADC', 'BROYER Christophe', 'COD TE', 'CA-TE', 0, '11111111', ''],
+    ['4', 'SCH', 'BROYER Emilien', 'COD TE', 'CA MEA', 0, '01111101', ''],
+    ['4', 'ADC', 'LECKHEHAL Yann', 'COD TE', 'CA-TE', 0, '11111111', ''],
+    ['4', 'SGT', 'DUROCHAT Guillaume', 'COD 0/PL', 'CA MEA', 0, '01111000', ''],
+    ['4', 'SCH', 'GUERNION Yohan', 'COD TE', 'CE', 0, '00011101', ''],
+    ['4', 'CPL', 'BALUSSON Gaëlle', 'COD 1', 'CE', 0, '00011100', ''],
+    ['4', 'CPL', 'SANJUAN Maxime', 'COD 0', 'CE', 0, '00011000', ''],
+    ['4', 'SA1', 'DAFFLON Manon', 'COD NO', 'INC/MEA', 0, '00000000', ''],
+    ['4', 'SA1', 'COLOTTE Lisa', 'COD NO', 'INC', 0, '00000000', ''],
+    ['4', 'SA1', 'REISSIER Titian', '', 'INC', 0, '00000000', ''],
+    ['4', 'SA2', 'GRANGER Baptiste', 'COD NO', 'PS', 1, '00000000', ''],
+    ['4', 'ISP', 'CARLIER Amandine', 'COD 0', 'SAP', 0, '00001000', ''],
+    ['Hors garde', 'CCH', 'PLASSARD Maeva', '', '', 0, '00000000', 'Absente du tableau officiel du 01/01/2027 : à vérifier'],
+    ['Hors garde', 'CAP', 'DERAMOUDT Lucas', 'COD 0', 'CE', 0, '00011000', ''],
+    ['Hors garde', 'MAD', 'FERRIER Coline', 'COD 0', '', 0, '00001000', ''],
+    ['Hors garde', 'CPL', 'MARLOT-RABUEL Lauriane', 'COD 0', 'CE', 0, '00011000', ''],
+    ['Hors garde', 'SCH', 'CARRAGE Solenn', '', '', 0, '00000000', ''],
+    ['En disponibilité', 'CCH', 'DIOT Fabien', '', '', 0, '00000000', ''],
+    ['SPP', 'ADC', 'DEFAIT Olivier', '', '', 0, '00000000', ''],
+    ['SPP', 'ADC', 'GERAY Etienne', '', '', 0, '00000000', ''],
+    ['SPP', 'ADC', 'LEBLANC Isabelle', '', 'CA FPT', 0, '10110000', ''],
+    ['SPP', 'ADJ', 'LIMA Christophe', '', '', 0, '00000000', ''],
+    ['Chef de centre', 'LTN', 'MERMOUX Cédric', '', 'CA FPT', 0, '10110000', ''],
+    ['Adjoint', 'LTN', 'GRANGER Christophe', '', '', 0, '00000000', 'Adjoint au chef de centre, responsable des équipes SPV'],
+    ['SSSM', 'Cadre', 'DESFETES Mathieu', '', '', 0, '00000000', ''],
+  ],
+  // Changements du tableau officiel du 01/03/2027, appliqués automatiquement à cette date
+  mouvements: [
+    ['2027-03-01', 'CHALUMEAU Anthony', 'Garde', '4'],
+    ['2027-03-01', 'CHALUMEAU Anthony', 'Permis', 'COD 0/PL'],
+    ['2027-03-01', 'DAFFLON Manon', 'Garde', 'Parti'],
+    ['2027-03-01', 'DUROCHAT Guillaume', 'Garde', 'Parti'],
+    ['2027-03-01', 'SANJUAN Maxime', 'Grade', 'CCH'],
+  ],
+  // Jours de garde (planning CIS 2027). Garde 1 : relevé à vérifier. Gardes 3 et 4 : à ajouter.
+  dates: {
+    '1': ['2027-01-01', '2027-01-13', '2027-01-14', '2027-01-19', '2027-01-25', '2027-01-29', '2027-01-30', '2027-01-31',
+      '2027-02-10', '2027-02-11', '2027-02-16', '2027-02-22', '2027-02-26', '2027-02-27', '2027-02-28',
+      '2027-03-10', '2027-03-11', '2027-03-16', '2027-03-22', '2027-03-26', '2027-03-27', '2027-03-28', '2027-03-29',
+      '2027-04-07', '2027-04-08', '2027-04-13', '2027-04-19', '2027-04-23', '2027-04-24', '2027-04-25',
+      '2027-05-11', '2027-05-17', '2027-05-21', '2027-05-22', '2027-05-23',
+      '2027-06-02', '2027-06-03', '2027-06-08', '2027-06-14', '2027-06-18', '2027-06-19', '2027-06-20', '2027-06-30',
+      '2027-07-01', '2027-07-06', '2027-07-12', '2027-07-16', '2027-07-17', '2027-07-18', '2027-07-28', '2027-07-29',
+      '2027-08-03', '2027-08-09', '2027-08-13', '2027-08-14', '2027-08-15', '2027-08-25', '2027-08-26', '2027-08-31',
+      '2027-09-06', '2027-09-10', '2027-09-11', '2027-09-12', '2027-09-22', '2027-09-23', '2027-09-28',
+      '2027-10-04', '2027-10-08', '2027-10-09', '2027-10-10', '2027-10-20', '2027-10-21', '2027-10-26',
+      '2027-11-05', '2027-11-06', '2027-11-07', '2027-11-17', '2027-11-18', '2027-11-23', '2027-11-29',
+      '2027-12-03', '2027-12-04', '2027-12-05', '2027-12-14', '2027-12-22', '2027-12-23'],
+    '2': ['2027-01-04', '2027-01-08', '2027-01-09', '2027-01-10', '2027-01-20', '2027-01-21', '2027-01-26',
+      '2027-02-01', '2027-02-05', '2027-02-06', '2027-02-07', '2027-02-17', '2027-02-18', '2027-02-23',
+      '2027-03-01', '2027-03-05', '2027-03-06', '2027-03-07', '2027-03-17', '2027-03-18', '2027-03-23', '2027-03-30',
+      '2027-04-02', '2027-04-03', '2027-04-04', '2027-04-14', '2027-04-15', '2027-04-20', '2027-04-26', '2027-04-30',
+      '2027-05-01', '2027-05-02', '2027-05-05', '2027-05-06', '2027-05-12', '2027-05-13', '2027-05-18', '2027-05-24',
+      '2027-05-28', '2027-05-29', '2027-05-30', '2027-06-09', '2027-06-10', '2027-06-15', '2027-06-21', '2027-06-25',
+      '2027-06-26', '2027-06-27', '2027-07-07', '2027-07-08', '2027-07-13', '2027-07-19', '2027-07-23', '2027-07-24',
+      '2027-07-25', '2027-08-04', '2027-08-05', '2027-08-10', '2027-08-16', '2027-08-20', '2027-08-21', '2027-08-22',
+      '2027-09-01', '2027-09-02', '2027-09-07', '2027-09-13', '2027-09-17', '2027-09-18', '2027-09-19', '2027-09-29',
+      '2027-09-30', '2027-10-05', '2027-10-11', '2027-10-15', '2027-10-16', '2027-10-17', '2027-10-27', '2027-10-28',
+      '2027-11-02', '2027-11-08', '2027-11-12', '2027-11-13', '2027-11-14', '2027-11-24', '2027-11-25', '2027-11-30',
+      '2027-12-06', '2027-12-10', '2027-12-11', '2027-12-12', '2027-12-15', '2027-12-16', '2027-12-27', '2027-12-31',
+      '2028-01-01', '2028-01-02'],
+  },
+  feries: { '2027-01-01': 'Jour de l\'an', '2027-03-29': 'Lundi de Pâques', '2027-05-01': 'Fête du travail', '2027-05-06': 'Ascension',
+    '2027-08-15': 'Assomption', '2028-01-01': 'Jour de l\'an' },
+  notes: { '2027-05-17': 'Lundi de Pentecôte : journée assurée par les SPP, nuit seulement', '2028-01-02': 'Hypothèse : fin du week-end du 31/12 (à confirmer sur le planning 2028)' },
+};
+
+// ======================= CRÉATION DES ONGLETS =====================
+
+function initParametres(ss) {
+  const sh = ss.insertSheet(ONGLET.PARAM);
+  const v = [
+    ['PARAMÈTRES DU CENTRE', '', ''],
+    ['Clé (ne pas modifier)', 'Valeur', 'Explication'],
+    ['Centre', 'CIS Pont-de-Veyle', 'affiché dans l\'appli et en titre des mois'],
+    ['Année', INIT.annee, ''],
+    ['Super admin', 'SAGUEZ Kevin', 'voit et gère les 4 gardes dans l\'appli'],
+    ['E-mail du super admin', 'kevsaguez@gmail.com', 'reçoit les modifications d\'effectif faites par les chefs'],
+    ['Copie de toutes les notifications au super admin', 'Non', 'Oui = reçoit aussi les absences de toutes les gardes'],
+    ['Adresse de l\'appli', '', 'à coller après le déploiement (se termine par /exec)'],
+    ['Adresse de la page d\'accueil', 'https://kevsaguez-debug.github.io/Gestion_Garde/', 'page avec l\'icône : les liens personnels l\'utilisent'],
+    ['', '', ''],
+    ['OÙ RÉGLER QUOI', '', ''],
+    ['Gardes', 'chef, adjoint, stagiaire par défaut, rotation des P1, e-mails, garde active ou non', ''],
+    ['Trinômes', 'une version par date : la nouvelle composition s\'applique à partir de sa date', ''],
+    ['Effectif', 'tous les agents du centre, leurs codes et compétences', ''],
+    ['Calendrier', 'une ligne par jour de garde : date + n° de garde', ''],
+    ['Mouvements', 'changements datés (changement de garde, départ, permis…) appliqués automatiquement', ''],
+    ['Historique', 'journal de toutes les modifications faites depuis l\'appli', ''],
+    ['', '', ''],
+    ['RÈGLES APPLIQUÉES', '', ''],
+    ['• Nuit 19h-07h : AST1 + AST2 = FPTSR (6), AST3 = VSAV ou EPC.', '', ''],
+    ['• Week-end : chaque trinôme fait une nuit en P1, une en P2, une en P3 (ven → sam → dim).', '', ''],
+    ['• Postes (VSAV en 4 min) : samedi jour, dimanche matin, dimanche après-midi. Le P1 du samedi soir est posté le dimanche après-midi.', '', ''],
+    ['• Férié de semaine : rattaché au week-end le plus proche, chaque trinôme fait 12h postées. Vendredi férié : journée postée par le P3 de la nuit.', '', ''],
+    ['• Le jour, le trinôme P1 en astreinte est celui qui est P1 la nuit suivante.', '', ''],
+    ['• Nuits de semaine : le trinôme qui sort d\'une nuit en P1 passe en P3, sinon P2/P3 équilibrés sur l\'année.', '', ''],
+    ['• Compétences : CA FPTSR ⊃ CA VSAV ⊃ Chef d\'équipe ; CA EPC ⊃ Chef d\'équipe ; COD2 et COD6 ⊃ COD1 ⊃ COD0.', '', ''],
+  ];
+  sh.getRange(1, 1, v.length, 3).setValues(v);
+  sh.getRange(1, 1, 1, 3).merge().setFontWeight('bold').setFontSize(13).setBackground(COULEUR.titre).setFontColor('#ffffff');
+  [2, 11, 19].forEach(function (r) { sh.getRange(r, 1, 1, 3).setFontWeight('bold').setBackground('#efefef'); });
+  sh.getRange(3, 2, 7, 1).setBackground('#fff2cc');
+  sh.getRange(7, 2).setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(['Oui', 'Non'], true).build());
+  sh.setColumnWidth(1, 300); sh.setColumnWidth(2, 380); sh.setColumnWidth(3, 380);
+}
+
+function initGardes(ss) {
+  const sh = ss.insertSheet(ONGLET.GARDES);
+  const v = [ENTETE_GARDES].concat(INIT.gardes.map(function (g) {
+    return [g[0], g[1], COULEURS_GARDE[g[0]], g[2], g[3], g[4], g[5], g[6], g[7], g[8], g[9], g[10]];
+  }));
+  sh.getRange(1, 1, v.length, ENTETE_GARDES.length).setValues(v);
+  sh.getRange(2, 2, 4, 1).insertCheckboxes();
+  INIT.gardes.forEach(function (g, i) { sh.getRange(i + 2, 3).setBackground(COULEURS_GARDE[g[0]]).setFontColor('#ffffff'); });
+  sh.getRange(1, 1, 1, ENTETE_GARDES.length).setFontWeight('bold').setBackground('#d9d9d9').setWrap(true).setVerticalAlignment('middle');
+  sh.getRange(2, 7, 4, 5).setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(['T1', 'T2', 'T3'], true).build());
+  sh.getRange(2, 4, 4, 3).setDataValidation(validationNoms(ss));
+  sh.setFrozenRows(1);
+  sh.setColumnWidth(1, 60); sh.setColumnWidth(2, 60); sh.setColumnWidth(3, 80); sh.setColumnWidths(4, 3, 190);
+  sh.setColumnWidths(7, 5, 90); sh.setColumnWidth(12, 420);
+  sh.getRange(1, 2).setNote('Cochée : la garde a son planning et utilise l\'appli. Il faut aussi ses trinômes et ses dates dans Calendrier.');
+  sh.getRange(1, 7).setNote('Rotation des P1 de la garde : T1, T2 ou T3 (voir onglet Trinômes).');
+  sh.getRange(1, 12).setNote('E-mails qui reçoivent les absences déclarées sur cette garde, séparés par des virgules.');
+}
+
+function initTrinomes(ss) {
+  const sh = ss.insertSheet(ONGLET.TRI);
+  const v = [ENTETE_TRI].concat(INIT.trinomes.map(function (t) { return [t[0], dateMidi(t[1]), t[2], t[3], t[4], t[5], t[6]]; }));
+  sh.getRange(1, 1, v.length, ENTETE_TRI.length).setValues(v);
+  sh.getRange(2, 2, 200, 1).setNumberFormat('dd/mm/yyyy');
+  sh.getRange(1, 1, 1, ENTETE_TRI.length).setFontWeight('bold').setBackground('#d9d9d9');
+  sh.getRange(2, 5, 200, 3).setDataValidation(validationNoms(ss));
+  sh.getRange(2, 3, 200, 1).setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(['T1', 'T2', 'T3'], true).build());
+  sh.setFrozenRows(1);
+  sh.setColumnWidth(1, 60); sh.setColumnWidth(2, 100); sh.setColumnWidth(3, 70); sh.setColumnWidth(4, 160); sh.setColumnWidths(5, 3, 210);
+  sh.getRange(1, 2).setNote('Une composition s\'applique à partir de sa date, jusqu\'à la composition suivante de la même garde. ' +
+    'Pour changer un trinôme en cours d\'année : ajoutez T1, T2, T3 avec la nouvelle date (ou depuis l\'appli : Mon équipe › Trinômes).');
+}
+
+function initEffectif(ss) {
+  const sh = ss.insertSheet(ONGLET.EFFECTIF);
+  const v = [ENTETE_EFFECTIF];
+  INIT.effectif.forEach(function (x) {
+    const cases = String(x[6]).split('').map(function (b) { return b === '1'; });
+    v.push([x[0], x[1], x[2], x[3], x[4], !!x[5]].concat(cases).concat([x[7]]));
+  });
+  sh.getRange(1, 1, v.length, ENTETE_EFFECTIF.length).setValues(v);
+  formaterEffectif(ss);
+  trierEffectif(ss);
+}
+
+/** Mise en forme d'Effectif : listes, cases à cocher, couleurs du tableau officiel. */
+function formaterEffectif(ss) {
+  const sh = feuille(ss, ONGLET.EFFECTIF);
+  const n = Math.max(sh.getLastRow() + 30, 120) - 1;
+  const nc = ENTETE_EFFECTIF.length;
+  sh.getRange(1, 1, 1, nc).setFontWeight('bold').setBackground('#d9d9d9').setHorizontalAlignment('center').setVerticalAlignment('middle').setWrap(true);
+  sh.getRange(2, 1, n, 1).setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(GARDES_IDS.concat(STATUTS_HORS_GARDE), true).setAllowInvalid(true).build());
+  sh.getRange(2, 4, n, 1).setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(LISTE_PERMIS, true).setAllowInvalid(true).build());
+  sh.getRange(2, 5, n, 1).setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(LISTE_FONCTIONS, true).setAllowInvalid(true).build());
+  sh.getRange(2, 6, n, 1 + ORDRE_CASES.length).insertCheckboxes();
+  sh.getRange(2, 1, n, nc).setHorizontalAlignment('center').setFontSize(10);
+  sh.getRange(2, 3, n, 1).setHorizontalAlignment('left');
+  sh.getRange(2, nc, n, 1).setHorizontalAlignment('left');
+  const couleurs = { 'CA-TE': '#00e676', 'CA FPT': '#f5a3f5', 'CA SR/MEA': '#f4511e', 'CA MEA': '#f8b4c0', 'CA SR': '#c9a227',
+    'CA 1E': '#9ccc65', 'CA OD': '#f9d4a8', 'CA SUAP': '#80f2d4', 'CE': '#ffb300', 'FI': '#29b6f6', 'INC': '#ffff00', 'INC/MEA': '#ffff00' };
+  const plageF = sh.getRange(2, 5, n, 1), plageG = sh.getRange(2, 1, n, 1);
+  const regles = [];
+  Object.keys(couleurs).forEach(function (f) {
+    regles.push(SpreadsheetApp.newConditionalFormatRule().whenTextEqualTo(f).setBackground(couleurs[f]).setRanges([plageF]).build());
+  });
+  GARDES_IDS.forEach(function (g) {
+    regles.push(SpreadsheetApp.newConditionalFormatRule().whenTextEqualTo(g).setBackground(COULEURS_GARDE[g]).setFontColor('#ffffff').setBold(true).setRanges([plageG]).build());
+  });
+  regles.push(SpreadsheetApp.newConditionalFormatRule().whenTextEqualTo('Parti').setBackground('#e0e0e0').setFontColor('#777777').setRanges([sh.getRange(2, 1, n, nc)]).build());
+  sh.setConditionalFormatRules(regles);
+  sh.setFrozenRows(1);
+  sh.setColumnWidth(1, 110); sh.setColumnWidth(2, 60); sh.setColumnWidth(3, 220); sh.setColumnWidths(4, 2, 95);
+  sh.setColumnWidths(6, 1 + ORDRE_CASES.length, 74); sh.setColumnWidth(nc, 280);
+  sh.getRange(1, 1).setNote('1 à 4 = garde de l\'agent. Sinon : Hors garde, En disponibilité, SPP, Chef de centre, Adjoint, SSSM, Parti (garde l\'historique sans apparaître dans les listes).');
+  sh.getRange(1, 7).setNote('Les cases font foi pour le planning et l\'appli. Les chefs les modifient depuis l\'appli (Mon équipe).');
+  if (sh.getFilter()) sh.getFilter().remove();
+  sh.getRange(1, 1, Math.max(sh.getLastRow(), 2), nc).createFilter();
+}
+
+/** Trie l'effectif : garde 1 → 4 puis hors garde ; chefs d'agrès d'abord ; stagiaires et ISP à la fin de leur garde. */
+function trierEffectif(ss) {
+  const sh = feuille(ss, ONGLET.EFFECTIF);
+  const last = sh.getLastRow();
+  if (last < 3) return;
+  const nc = ENTETE_EFFECTIF.length;
+  const v = sh.getRange(2, 1, last - 1, nc).getValues().filter(function (r) { return nettoyer(r[2]); });
+  const ordreG = GARDES_IDS.concat(STATUTS_HORS_GARDE);
+  const rangG = function (g) { const i = ordreG.indexOf(gardeDe(g) || nettoyer(g)); return i < 0 ? 99 : i; };
+  const rangF = function (r) {
+    if (r[5] === true) return 90;
+    if (/^ISP/i.test(r[1])) return 95;
+    const i = LISTE_FONCTIONS.indexOf(nettoyer(r[4]).toUpperCase().replace(/\s+/g, ' '));
+    return i < 0 ? 50 : i;
+  };
+  v.sort(function (a, b) { return rangG(a[0]) - rangG(b[0]) || rangF(a) - rangF(b) || (cleNom(a[2]) < cleNom(b[2]) ? -1 : 1); });
+  const filtre = sh.getFilter();
+  if (filtre) filtre.remove();
+  sh.getRange(2, 1, last - 1, nc).clearContent();
+  sh.getRange(2, 1, v.length, nc).setValues(v);
+  sh.getRange(1, 1, Math.max(sh.getLastRow(), 2), nc).createFilter();
+}
+
+function initCalendrier(ss) {
+  const sh = ss.insertSheet(ONGLET.CAL);
+  const lignes = [];
+  Object.keys(INIT.dates).forEach(function (g) { INIT.dates[g].forEach(function (k) { lignes.push([k, g]); }); });
+  lignes.sort(function (a, b) { return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] < b[1] ? -1 : 1; });
+  const v = [['Date', 'Garde', 'Jour', 'Férié', 'Note']].concat(lignes.map(function (x) {
+    return [dateMidi(x[0]), x[1], JOURS[jourSemaine(x[0])], INIT.feries[x[0]] || '', INIT.notes[x[0]] || ''];
+  }));
+  sh.getRange(1, 1, v.length, 5).setValues(v);
+  sh.getRange(2, 1, 600, 1).setNumberFormat('dd/mm/yyyy');
+  sh.getRange(2, 2, 600, 1).setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(GARDES_IDS, true).build());
+  sh.getRange(1, 1, 1, 5).setFontWeight('bold').setBackground('#efefef');
+  const plage = sh.getRange(2, 2, 600, 1);
+  sh.setConditionalFormatRules(GARDES_IDS.map(function (g) {
+    return SpreadsheetApp.newConditionalFormatRule().whenTextEqualTo(g).setBackground(COULEURS_GARDE[g]).setFontColor('#ffffff').setBold(true).setRanges([plage]).build();
+  }));
+  sh.setFrozenRows(1);
+  sh.setColumnWidth(1, 110); sh.setColumnWidth(2, 60); sh.setColumnWidth(4, 160); sh.setColumnWidth(5, 420);
+  sh.getRange(1, 1).setNote('Une ligne par jour de garde : la date et le numéro de la garde de service. Vendredi/samedi/dimanche = week-end. ' +
+    'Un jour de semaine avec un férié = garde postée de jour + nuit. La colonne Jour est indicative.');
+}
+
+function initRemplacements(ss) {
+  const sh = ss.insertSheet(ONGLET.REMP);
+  sh.getRange(1, 1, 1, ENTETE_REMP.length).setValues([ENTETE_REMP]).setFontWeight('bold').setBackground('#efefef').setWrap(true);
+  const n = 1000;
+  sh.getRange(2, COL_REMP.garde, n, 1).setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(GARDES_IDS, true).setAllowInvalid(false).build());
+  sh.getRange(2, COL_REMP.creneau, n, 1).setDataValidation(SpreadsheetApp.newDataValidation()
+    .requireValueInList(Object.keys(CRENEAU_SAISIE), true).setAllowInvalid(false).build());
+  sh.getRange(2, COL_REMP.absent, n, 2).setDataValidation(validationNoms(ss));
+  sh.getRange(2, COL_REMP.debut, n, 2).setNumberFormat('HH:mm');
+  sh.getRange(2, COL_REMP.verif, n, 1).setFontColor('#555555').setFontSize(9);
+  sh.setFrozenRows(1);
+  sh.setColumnWidth(1, 210); sh.setColumnWidth(2, 55); sh.setColumnWidth(3, 85); sh.setColumnWidths(4, 2, 200); sh.setColumnWidths(6, 2, 75);
+  sh.setColumnWidth(8, 200); sh.setColumnWidth(9, 320); sh.setColumnWidth(10, 170);
+  sh.getRange(1, 1).setNote('Une ligne par absence. Le plus simple : passer par l\'appli. La garde se remplit toute seule d\'après la date.');
+  sh.getRange(1, COL_REMP.verif).setNote('Rempli par le script : ✅ OK, ⚠ alerte, ⛔ non remplacé. Ne pas écrire dans cette colonne.');
+}
+
+function initMouvements(ss) {
+  const sh = ss.insertSheet(ONGLET.MVT);
+  const now = new Date();
+  const v = [ENTETE_MVT].concat(INIT.mouvements.map(function (m) { return [dateMidi(m[0]), m[1], m[2], m[3], 'Tableau officiel du 01/03/2027', now, '']; }));
+  sh.getRange(1, 1, v.length, ENTETE_MVT.length).setValues(v);
+  sh.getRange(1, 1, 1, ENTETE_MVT.length).setFontWeight('bold').setBackground('#d9d9d9');
+  sh.getRange(2, 1, 500, 1).setNumberFormat('dd/mm/yyyy');
+  sh.getRange(2, 6, 500, 2).setNumberFormat('dd/mm/yyyy HH:mm');
+  sh.getRange(2, 2, 500, 1).setDataValidation(validationNoms(ss));
+  sh.getRange(2, 3, 500, 1).setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(Object.keys(CHAMPS_MVT), true).build());
+  sh.setFrozenRows(1);
+  sh.setColumnWidth(1, 100); sh.setColumnWidth(2, 220); sh.setColumnWidth(3, 110); sh.setColumnWidth(4, 130); sh.setColumnWidth(5, 220); sh.setColumnWidths(6, 2, 130);
+  sh.getRange(1, 1).setNote('Changements planifiés : à la date d\'effet (chaque nuit), la valeur est reportée dans Effectif, notée dans Historique, et la ligne est marquée « Appliqué le ». ' +
+    'Garde : 1 à 4, Hors garde, Parti… · Stagiaire : Oui / Non.');
+}
+
+function initHistorique(ss) {
+  const sh = ss.insertSheet(ONGLET.HIST);
+  sh.getRange(1, 1, 1, ENTETE_HIST.length).setValues([ENTETE_HIST]).setFontWeight('bold').setBackground('#d9d9d9');
+  sh.setFrozenRows(1);
+  sh.setColumnWidth(1, 130); sh.setColumnWidth(2, 190); sh.setColumnWidth(3, 60); sh.setColumnWidth(4, 220); sh.setColumnWidth(5, 520);
+}
+
+function validationNoms(ss) {
+  return SpreadsheetApp.newDataValidation().requireValueInRange(ss.getRange("'" + ONGLET.EFFECTIF + "'!C2:C500"), true).setAllowInvalid(true).build();
+}
+
+function initNotice(ss) {
+  const sh = ss.insertSheet(ONGLET.NOTICE);
+  const T = 'titre', S = 'section', X = 'texte';
+  const lignes = [
+    [T, '🚒 Planning CIS Pont-de-Veyle'],
+    [X, 'Le plus simple : l\'appli, avec ton lien personnel. Ce tableur reste la référence et se met à jour tout seul.'],
+    [S, 'Je ne peux pas assurer une garde'],
+    [X, 'Appli › « Je ne peux pas assurer une garde » : choisis la garde, le remplaçant (compétence égale en haut), valide.'],
+    [S, 'Dans le tableur (onglet « Remplacements »)'],
+    [X, '📅 Date : choisis la garde dans la liste (🌙 nuit · 🟣 week-end · 🎉 férié · G1 à G4).\n🕒 Créneau : Nuit 19h→07h, Jour 07h→19h, Matin 07h→13h, Après-midi 13h→19h.\n🙋 Absent, 🔁 Remplacé par. Début / Fin seulement si remplacement partiel.'],
+    [X, '✅ OK · ⚠ compétence ou date à vérifier · ⛔ pas encore remplacé.'],
+    [S, 'Chefs de garde et adjoints'],
+    [X, 'Appli › « Mon équipe » : compétences, permis, fonction, nouvelle recrue, changement de garde, départ, trinômes datés, stagiaire par défaut, e-mails. Tout est noté dans « Historique ».'],
+    [S, 'À savoir'],
+    [X, '• N\'écris jamais dans les onglets des mois : ils sont recalculés.\n• Erreur dans Remplacements ? Corrige la ligne ou efface-la entièrement.'],
+  ];
+  sh.getRange(1, 1, lignes.length, 1).setValues(lignes.map(function (l) { return [l[1]]; }))
+    .setWrap(true).setVerticalAlignment('middle').setFontSize(12).setFontFamily('Arial');
+  lignes.forEach(function (l, i) {
+    const rg = sh.getRange(i + 1, 1);
+    if (l[0] === T) rg.setFontSize(16).setFontWeight('bold').setBackground(COULEUR.titre).setFontColor('#ffffff');
+    if (l[0] === S) rg.setFontSize(13).setFontWeight('bold').setBackground('#e3eefb').setFontColor('#1a56b8');
+    sh.setRowHeight(i + 1, Math.max(34, 22 * (String(l[1]).split('\n').length + (String(l[1]).length > 60 ? 1 : 0))));
+  });
+  sh.setColumnWidth(1, 420);
+  sh.setHiddenGridlines(true);
+  sh.protect().setDescription('Mode d\'emploi').setWarningOnly(true);
+}
+
+/** Listes de base de l'onglet Remplacements (dates de garde). */
+function appliquerListesRemplacements(ss) {
+  const sh = feuille(ss, ONGLET.REMP);
+  ecrireLibellesDates(ss);
+  sh.getRange(2, 1, 1000, 1).setNumberFormat('@').setDataValidation(SpreadsheetApp.newDataValidation()
+    .requireValueInRange(ss.getRange("'" + ONGLET.CAL + "'!F2:F600"), true).setAllowInvalid(false)
+    .setHelpText('Choisis ta garde dans la liste.').build());
+}
+
+/** « 🌙 Mar. 26/01/2027 · nuit · G2 » — libellé d'une garde (liste déroulante, appli). */
+function libelleDate(k, ferie, garde) {
+  const j = jourSemaine(k);
+  const date = JOURS_COURTS[j] + ' ' + k.slice(8, 10) + '/' + k.slice(5, 7) + '/' + k.slice(0, 4);
+  const g = garde ? ' · G' + garde : '';
+  if (ferie) return '🎉 ' + date + ' · ' + ferie + g;
+  if (j === 5 || j === 6 || j === 0) return '🟣 ' + date + ' · week-end' + g;
+  return '🌙 ' + date + ' · nuit' + g;
+}
+
+/** Colonne F (masquée) de « Calendrier » : un libellé par jour de garde pour la liste déroulante. */
+function ecrireLibellesDates(ss) {
+  const cal = feuille(ss, ONGLET.CAL);
+  const tz = ss.getSpreadsheetTimeZone();
+  const last = Math.max(cal.getLastRow(), 2);
+  const v = cal.getRange(2, 1, last - 1, 4).getValues();
+  const out = v.map(function (r) {
+    const k = cleDate(r[0], tz), g = gardeDe(r[1]);
+    return [k && g ? libelleDate(k, String(r[3] || '').trim(), g) : ''];
+  });
+  cal.getRange(1, 6).setValue('Liste déroulante (auto)');
+  cal.getRange(2, 6, last + 50, 1).clearContent();
+  cal.getRange(2, 6, out.length, 1).setNumberFormat('@').setValues(out);
+  cal.hideColumns(6);
+}
+
+// ======================= EFFECTIF : ÉCRITURE ======================
+
+/** Menu : coche les cases d'après Permis + Fonction (rien n'est décoché). */
+function cocherDepuisCodes() {
+  const ss = SpreadsheetApp.getActive();
+  if (!estProprietaire(ss)) return;
+  const ui = SpreadsheetApp.getUi();
+  if (ui.alert('Cocher les compétences', 'Les cases correspondant à Permis et Fonction seront cochées (rien n\'est décoché). Continuer ?', ui.ButtonSet.OK_CANCEL) !== ui.Button.OK) return;
+  const d = lireDonnees(ss);
+  let n = 0;
+  Object.keys(d.personnes).forEach(function (k) {
+    const p = d.personnes[k];
+    const tout = compsDesCodes(p.fonction, p.permis);
+    const nouv = {};
+    Object.keys(p.comps).forEach(function (c) { nouv[c] = true; });
+    let change = false;
+    Object.keys(tout).forEach(function (c) { if (!nouv[c]) { nouv[c] = true; change = true; } });
+    if (change) { ecrireCompetences(ss, d, p, nouv); n++; }
+  });
+  ss.toast(n + ' agent(s) mis à jour.', '🚒 Planning', 6);
+}
+
+/** Écrit les 8 cases d'un agent (avec ce qui en découle). */
+function ecrireCompetences(ss, d, p, comps) {
+  const sh = feuille(ss, ONGLET.EFFECTIF);
+  const tout = fermeture(comps);
+  ORDRE_CASES.forEach(function (c) {
+    const col = d.colEffectif[c];
+    if (col) sh.getRange(p.ligne, col).setValue(!!tout[c]);
+  });
+}
+
+/** Ajoute une ligne au journal « Historique ». */
+function journaliser(ss, par, garde, agent, texte) {
+  let sh = ss.getSheetByName(ONGLET.HIST);
+  if (!sh) { initHistorique(ss); sh = ss.getSheetByName(ONGLET.HIST); }
+  sh.appendRow([new Date(), par, garde ? String(garde) : '', agent, texte]);
+}
+
+/** Écrit une valeur de l'onglet Effectif pour un agent (champ = Garde, Grade, Permis, Fonction, Stagiaire, Remarque). */
+function ecrireChampEffectif(ss, d, p, champ, valeur) {
+  const col = d.colEffectif[champ] || (champ === 'Garde' ? d.colEffectif['Équipe'] : null);
+  if (!col) throw new Error('Colonne « ' + champ + ' » introuvable dans Effectif.');
+  feuille(ss, ONGLET.EFFECTIF).getRange(p.ligne, col).setValue(valeur);
+}
+
+// ======================= MOUVEMENTS PLANIFIÉS =====================
+
+function appliquerMouvementsMenu() {
+  const ss = SpreadsheetApp.getActive();
+  const n = appliquerMouvementsDus(ss);
+  if (n) generer(ss, null);
+  ss.toast(n ? n + ' mouvement(s) appliqué(s).' : 'Aucun mouvement à appliquer aujourd\'hui.', '🚒 Planning', 6);
+}
+
+/** Reporte dans Effectif les mouvements dont la date est arrivée. Renvoie le nombre appliqué. */
+function appliquerMouvementsDus(ss) {
+  const sh = ss.getSheetByName(ONGLET.MVT);
+  if (!sh || sh.getLastRow() < 2) return 0;
+  const d = lireDonnees(ss);
+  const auj = Utilities.formatDate(new Date(), d.tz, 'yyyy-MM-dd');
+  const dus = d.mouvements.filter(function (m) { return !m.applique && m.cle && m.cle <= auj; });
+  if (!dus.length) return 0;
+  let n = 0;
+  dus.forEach(function (m) {
+    const p = d.personnes[cleNom(m.agent)];
+    let resultat;
+    if (!p) resultat = 'agent introuvable dans Effectif';
+    else if (!CHAMPS_MVT[m.champ]) resultat = 'changement inconnu « ' + m.champ + ' »';
+    else {
+      const ancien = m.champ === 'Garde' ? p.garde : m.champ === 'Grade' ? p.grade : m.champ === 'Permis' ? p.permis : m.champ === 'Fonction' ? p.fonction : (p.stagiaire ? 'Oui' : 'Non');
+      const valeur = m.champ === 'Stagiaire' ? /^(oui|x|vrai|true)$/i.test(m.valeur) : m.valeur;
+      ecrireChampEffectif(ss, d, p, m.champ, valeur);
+      if (m.champ === 'Permis' || m.champ === 'Fonction') {
+        const nouv = {};
+        Object.keys(p.comps).forEach(function (c) { nouv[c] = true; });
+        const codes = compsDesCodes(m.champ === 'Fonction' ? m.valeur : p.fonction, m.champ === 'Permis' ? m.valeur : p.permis);
+        Object.keys(codes).forEach(function (c) { nouv[c] = true; });
+        ecrireCompetences(ss, d, p, nouv);
+      }
+      journaliser(ss, 'Mouvement planifié (' + (m.par || '?') + ')', m.champ === 'Garde' ? m.valeur : p.garde, p.nom,
+        m.champ + ' : ' + (ancien || '—') + ' → ' + (m.valeur || '—'));
+      resultat = '';
+      n++;
+    }
+    sh.getRange(m.ligne, 7).setValue(resultat ? '⚠ ' + resultat : new Date());
+  });
+  return n;
+}
+
+// ======================= REPRISE DE L'ANCIEN FICHIER GARDE 2 ======
+
+const ANCIEN_FICHIER_GARDE2 = '1ax9_K5kz7d0zZiyxrFOhZ_4sbAR-c-7sBDHcM_sSHpc';
+
+/**
+ * Reprend dans ce classeur :
+ *  - les remplacements déjà déclarés dans l'ancien fichier de la garde 2 (garde 2) ;
+ *  - les liens personnels, si l'onglet « _liens » existe dans l'ancien fichier
+ *    (créé par la fonction exporterLiens collée dans l'ancien projet) : les liens actuels continuent de marcher.
+ */
+function importerAncienneGarde2() {
+  const ss = SpreadsheetApp.getActive();
+  if (!estProprietaire(ss)) return;
+  const ancien = SpreadsheetApp.openById(ANCIEN_FICHIER_GARDE2);
+  const msg = [];
+
+  const r = ancien.getSheetByName('Remplacements');
+  if (r && r.getLastRow() > 1) {
+    const v = r.getRange(2, 1, r.getLastRow() - 1, 9).getValues().filter(function (x) { return x[0] && (x[2] || x[3]); });
+    const sh = feuille(ss, ONGLET.REMP);
+    const tz = ss.getSpreadsheetTimeZone();
+    const deja = {};
+    if (sh.getLastRow() > 1) sh.getRange(2, 1, sh.getLastRow() - 1, 5).getValues().forEach(function (x) { deja[[cleDate(x[0], tz), x[2], cleNom(x[3])].join('|')] = true; });
+    const feries = {};
+    lireDonnees(ss).calendrier.forEach(function (c) { if (c.garde === '2') feries[c.cle] = c.ferie; });
+    const lignes = [];
+    v.forEach(function (x) {
+      const k = cleDate(x[0], tz);
+      if (!k || deja[[k, x[1], cleNom(x[2])].join('|')]) return;
+      lignes.push([libelleDate(k, feries[k] || '', '2'), '2', x[1], x[2], x[3], x[4], x[5],
+        (x[6] ? x[6] + ' · ' : '') + 'repris de l\'ancien fichier garde 2', '', x[8] || '']);
+    });
+    if (lignes.length) sh.getRange(sh.getLastRow() + 1, 1, lignes.length, ENTETE_REMP.length).setNumberFormat('@').setValues(lignes);
+    msg.push(lignes.length + ' remplacement(s) repris');
+  }
+
+  const l = ancien.getSheetByName('_liens');
+  if (l) {
+    const anciens = JSON.parse(String(l.getRange(1, 1).getValue() || '{}'));
+    const j = jetons_();
+    let n = 0;
+    Object.keys(anciens).forEach(function (t) { if (!j[t]) { j[t] = anciens[t]; n++; } });
+    enregistrerJetons_(j);
+    msg.push(n + ' lien(s) personnel(s) repris');
+  } else {
+    msg.push('liens non repris (onglet « _liens » absent de l\'ancien fichier)');
+  }
+  generer(ss, null);
+  SpreadsheetApp.getUi().alert('Reprise de la garde 2', msg.join('\n'), SpreadsheetApp.getUi().ButtonSet.OK);
+}

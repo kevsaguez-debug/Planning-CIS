@@ -1,0 +1,899 @@
+/**
+ * APPLI WEB — CIS PONT-DE-VEYLE (4 gardes)
+ * ------------------------------------------------------------------
+ * Déploiement : Déployer > Nouveau déploiement > Application web
+ *   Exécuter en tant que : Moi      Accès : Tout le monde
+ * Mises à jour : Déployer > Gérer les déploiements > ✏️ > Version : Nouvelle version (le lien ne change pas).
+ * Puis menu 🚒 Planning > 📱 Liens personnels de l'appli.
+ *
+ * Chaque agent a un lien personnel (…?id=XXXX). Les jetons sont gardés dans les propriétés
+ * du script, jamais dans le classeur. L'appli tourne avec le compte du propriétaire.
+ * Rôles : super admin (toutes les gardes) · chef / adjoint (leur garde) · agent.
+ */
+
+const PROP_JETONS = 'JETONS';
+const LIB_ROLE = { POSTE: 'POSTÉ', AST1: 'AST 1', AST2: 'AST 2', AST3: 'AST 3', STAG: 'STAGIAIRE' };
+const HORIZON_JOURS = 120;
+
+// ======================= Pages & liens ============================
+
+function doGet(e) {
+  const jeton = (e && e.parameter && e.parameter.id) ? String(e.parameter.id).replace(/[^A-Za-z0-9]/g, '') : '';
+  if (e && e.parameter && e.parameter.agenda) {
+    return ContentService.createTextOutput(agendaIcs_(jeton)).setMimeType(ContentService.MimeType.ICAL);
+  }
+  const t = HtmlService.createTemplateFromFile('Appli');
+  t.jeton = jeton;
+  return t.evaluate()
+    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL)
+    .setTitle('Gardes · Pont-de-Veyle')
+    .addMetaTag('viewport', 'width=device-width, initial-scale=1, viewport-fit=cover');
+}
+
+function classeur_() {
+  let ss = null;
+  try { ss = SpreadsheetApp.getActive(); } catch (e) { ss = null; }
+  if (ss) return ss;
+  const id = PropertiesService.getScriptProperties().getProperty('SS_ID');
+  if (!id) throw new Error('Appli non initialisée : lancez 🚒 Planning > Initialiser le classeur.');
+  return SpreadsheetApp.openById(id);
+}
+
+function jetons_() {
+  const p = PropertiesService.getScriptProperties().getProperty(PROP_JETONS);
+  return p ? JSON.parse(p) : {};
+}
+function enregistrerJetons_(j) { PropertiesService.getScriptProperties().setProperty(PROP_JETONS, JSON.stringify(j)); }
+function nouveauJeton_() { return Utilities.getUuid().replace(/-/g, '').slice(0, 12); }
+
+function urlAppli_(d) {
+  let url = d.urlAppli || '';
+  try { if (!url) url = ScriptApp.getService().getUrl() || ''; } catch (e) { url = ''; }
+  return /\/dev$/.test(url) ? '' : url;
+}
+
+/** Lien personnel d'un agent (créé s'il n'existe pas). nouveau = révoque l'ancien. */
+function lienDe_(d, nom, nouveau) {
+  const j = jetons_();
+  let t = null;
+  Object.keys(j).forEach(function (x) {
+    if (cleNom(j[x]) !== cleNom(nom)) return;
+    if (nouveau) delete j[x]; else t = x;
+  });
+  if (!t) { t = nouveauJeton_(); j[t] = nettoyer(nom); enregistrerJetons_(j); }
+  else if (nouveau) enregistrerJetons_(j);
+  const base = d.urlAccueil || urlAppli_(d);
+  if (!base) throw new Error('Adresse de l\'appli manquante dans Paramètres.');
+  return base + (base.indexOf('?') >= 0 ? '&' : '?') + 'id=' + t;
+}
+
+/** Les personnes qui reçoivent un lien : agents des gardes actives, trinômes, chefs, adjoints, super admin. */
+function membresAppli_(d) {
+  const out = [];
+  const vus = {};
+  const add = function (n, g) { if (n && !vus[cleNom(n)]) { vus[cleNom(n)] = true; out.push({ nom: nettoyer(n), garde: g }); } };
+  add(d.superAdmin, '');
+  gardesActives(d).forEach(function (g) {
+    add(d.gardes[g].chef, g); add(d.gardes[g].adjoint, g);
+    (d.trinomes[g] || []).forEach(function (v) { v.liste.forEach(function (t) { t.membres.forEach(function (n) { add(n, g); }); }); });
+    Object.keys(d.personnes).forEach(function (k) { const p = d.personnes[k]; if (p.garde === g && !/^ISP/i.test(p.grade)) add(p.nom, g); });
+  });
+  return out;
+}
+
+/** Menu : crée les jetons manquants et affiche les liens (visibles par le propriétaire seul). */
+function afficherLiens() {
+  const ss = SpreadsheetApp.getActive();
+  if (!estProprietaire(ss)) return;
+  PropertiesService.getScriptProperties().setProperty('SS_ID', ss.getId());
+  const d = lireDonnees(ss);
+  if (!urlAppli_(d) && !d.urlAccueil) {
+    SpreadsheetApp.getUi().alert('Déployez d\'abord l\'appli (Déployer > Nouveau déploiement > Application web, Exécuter en tant que : Moi, Accès : Tout le monde), puis collez l\'adresse « …/exec » dans Paramètres, ligne « Adresse de l\'appli ».');
+    return;
+  }
+  const lignes = membresAppli_(d).map(function (m) { return { nom: m.nom, garde: m.garde, lien: lienDe_(d, m.nom, false) }; });
+  const html = '<div style="font-family:Arial,sans-serif;font-size:13px">' +
+    '<p>Envoie à chacun <b>son</b> lien en message privé. Le lien = son identité : ne pas le partager dans un groupe. ' +
+    'Les chefs peuvent aussi envoyer les liens de leur garde depuis l\'appli (Mon équipe).</p>' +
+    '<table style="border-collapse:collapse;width:100%">' + lignes.map(function (l) {
+      return '<tr><td style="padding:6px;border-bottom:1px solid #ddd;white-space:nowrap">' + (l.garde ? 'G' + l.garde : '★') + '</td>' +
+        '<td style="padding:6px;border-bottom:1px solid #ddd;white-space:nowrap"><b>' + echapper_(l.nom) + '</b></td>' +
+        '<td style="padding:6px;border-bottom:1px solid #ddd"><input style="width:100%" readonly onclick="this.select()" value="' + echapper_(l.lien) + '"></td></tr>';
+    }).join('') + '</table></div>';
+  SpreadsheetApp.getUi().showModalDialog(HtmlService.createHtmlOutput(html).setWidth(760).setHeight(560), '📱 Liens personnels de l\'appli');
+}
+
+/** Menu : révoque le lien d'une personne et lui en crée un nouveau. */
+function regenererLien() {
+  const ss = SpreadsheetApp.getActive();
+  if (!estProprietaire(ss)) return;
+  const ui = SpreadsheetApp.getUi();
+  const r = ui.prompt('Régénérer un lien', 'Nom exact de la personne (ex. BOYAT Fabien) :', ui.ButtonSet.OK_CANCEL);
+  if (r.getSelectedButton() !== ui.Button.OK) return;
+  lienDe_(lireDonnees(ss), nettoyer(r.getResponseText()), true);
+  afficherLiens();
+}
+
+// ======================= Contexte & droits ========================
+
+function contexte_(jeton) {
+  const code = String(jeton || '').replace(/[^A-Za-z0-9]/g, '');
+  const tous = jetons_();
+  const nom = tous[code];
+  if (!nom) throw new Error('Lien inconnu ou expiré (code « ' + code.slice(0, 4) + '… »). Demande ton lien personnel à ton chef de garde.');
+  const ss = classeur_();
+  let d = lireDonnees(ss);
+  const auj = Utilities.formatDate(new Date(), d.tz, 'yyyy-MM-dd');
+  if (d.mouvements.some(function (m) { return !m.applique && m.cle && m.cle <= auj; })) {
+    appliquerMouvementsDus(ss);
+    d = lireDonnees(ss);
+  }
+  const planning = construirePlanning(d);
+  appliquerRemplacements(planning, d);
+  evaluerCouverture(planning, d);
+  const personne = d.personnes[cleNom(nom)] || null;
+  if (personne && /^parti/i.test(personne.garde)) throw new Error('Ce lien n\'est plus actif.');
+  const superAdmin = !!d.superAdmin && cleNom(nom) === cleNom(d.superAdmin);
+  const actives = gardesActives(d);
+  const gere = superAdmin ? GARDES_IDS.slice() : GARDES_IDS.filter(function (g) {
+    return cleNom(d.gardes[g].chef) === cleNom(nom) || cleNom(d.gardes[g].adjoint) === cleNom(nom);
+  });
+  const maGarde = personne && /^[1-4]$/.test(personne.garde) ? personne.garde : '';
+  const chefDe = GARDES_IDS.filter(function (g) { return cleNom(d.gardes[g].chef) === cleNom(nom); })[0];
+  const adjointDe = GARDES_IDS.filter(function (g) { return cleNom(d.gardes[g].adjoint) === cleNom(nom); })[0];
+  const gardeDefaut = actives.indexOf(maGarde) >= 0 ? maGarde : (gere.filter(function (g) { return actives.indexOf(g) >= 0; })[0] || actives[0] || '1');
+  return { ss: ss, d: d, planning: planning, nom: nom, personne: personne, superAdmin: superAdmin, gere: gere,
+    maGarde: maGarde, gardeDefaut: gardeDefaut, actives: actives,
+    role: superAdmin ? 'superadmin' : chefDe ? 'chef' : adjointDe ? 'adjoint' : 'membre',
+    roleTxt: superAdmin ? 'Super admin' : chefDe ? 'Chef de la garde ' + chefDe : adjointDe ? 'Adjoint de la garde ' + adjointDe : '',
+    aujourdhui: auj };
+}
+
+function peutGerer_(ctx, g) { return ctx.superAdmin || ctx.gere.indexOf(String(g)) >= 0; }
+function exigerGestion_(ctx, g) {
+  if (!peutGerer_(ctx, g)) throw new Error('Réservé au chef et à l\'adjoint de la garde ' + g + '.');
+}
+function gardeValide_(ctx, g) {
+  g = String(g || '');
+  return GARDES_IDS.indexOf(g) >= 0 ? g : ctx.gardeDefaut;
+}
+
+/** Rôles tenus par « nom » sur un créneau (après remplacements). */
+function rolesDe_(c, nom) {
+  const out = [];
+  c.positions.forEach(function (p) {
+    p.segments.forEach(function (s) { if (s.nom && cleNom(s.nom) === cleNom(nom)) out.push({ role: p.role, d: s.d, f: s.f }); });
+  });
+  c.renforts.forEach(function (x) { if (cleNom(x.nom) === cleNom(nom)) out.push({ role: 'STAG', d: x.d, f: x.f }); });
+  return out;
+}
+
+function trinomeDe_(d, g, nom, cle) {
+  const l = trinomesAu(d, g, cle);
+  for (let i = 0; i < l.length; i++) if (l[i] && l[i].membres.map(cleNom).indexOf(cleNom(nom)) >= 0) return l[i].nom;
+  return '';
+}
+
+function infoGarde_(d, g) { return { id: g, couleur: d.gardes[g].couleur, libelle: 'Garde ' + g }; }
+
+/**
+ * Regroupe les créneaux par « garde déclarable » : la nuit d'un jour, et le jour
+ * (journée postée, ou matin + après-midi du dimanche). id = garde|date|Nature.
+ */
+function gardesDeclarables_(ctx, filtreNom, gardeFiltre) {
+  const fin = ajouterJours(ctx.aujourdhui, HORIZON_JOURS);
+  const groupes = {};
+  const ordre = [];
+  ctx.planning.creneaux.forEach(function (c) {
+    if (c.cle < ctx.aujourdhui || c.cle > fin) return;
+    if (gardeFiltre && c.garde !== gardeFiltre) return;
+    const nature = c.type === 'NUIT' ? 'Nuit' : 'Jour';
+    const roles = filtreNom ? rolesDe_(c, filtreNom) : [];
+    if (filtreNom && !roles.length) return;
+    const id = c.garde + '|' + c.cle + '|' + nature;
+    if (!groupes[id]) { groupes[id] = { id: id, garde: c.garde, cle: c.cle, nature: nature, creneaux: [], roles: [], debut: c.debut, fin: c.fin, ferie: c.ferie, weekend: c.weekend }; ordre.push(id); }
+    const g = groupes[id];
+    g.creneaux.push(c); g.debut = Math.min(g.debut, c.debut); g.fin = Math.max(g.fin, c.fin);
+    roles.forEach(function (r) { g.roles.push({ role: r.role, type: c.type, d: r.d, f: r.f }); });
+  });
+  return ordre.map(function (id) {
+    const g = groupes[id];
+    const j = jourSemaine(g.cle);
+    let libelle;
+    if (g.nature === 'Nuit') libelle = g.weekend ? 'Week-end · nuit' : 'Nuit';
+    else if (g.creneaux.length === 1) libelle = { JOUR: g.ferie ? 'Férié · jour' : 'Week-end · jour', MATIN: 'Matin', APREM: 'Après-midi' }[g.creneaux[0].type];
+    else libelle = 'Week-end · jour';
+    const rolesTxt = [];
+    g.roles.forEach(function (r) {
+      let t = LIB_ROLE[r.role];
+      if (g.creneaux.length > 1) t += ' ' + (r.type === 'MATIN' ? 'matin' : r.type === 'APREM' ? 'après-midi' : '');
+      if (rolesTxt.indexOf(t.trim()) < 0) rolesTxt.push(t.trim());
+    });
+    return {
+      id: g.id, garde: g.garde, couleur: ctx.d.gardes[g.garde].couleur, cle: g.cle, nature: g.nature, libelle: libelle, ferie: g.ferie,
+      jourCourt: JOURS_COURTS[j], jourNum: g.cle.slice(8, 10), mois: MOIS[Number(g.cle.slice(5, 7)) - 1].slice(0, 4).toLowerCase() + '.',
+      dateTxt: JOURS_COURTS[j] + ' ' + g.cle.slice(8, 10) + '/' + g.cle.slice(5, 7),
+      horaire: hh(g.debut) + ' – ' + hh(g.fin), debut: g.debut, fin: g.fin,
+      role: rolesTxt.join(' / '), roleCode: g.roles.length ? g.roles[0].role : '',
+    };
+  });
+}
+
+function personneInfo_(d, nom) {
+  const p = d.personnes[cleNom(nom)];
+  if (!p) return '';
+  return [libGarde(p.garde), p.fonction, p.permis].filter(String).join(' · ');
+}
+
+function trouverGarde_(ctx, id) {
+  const parts = String(id).split('|');
+  const crs = ctx.planning.creneaux.filter(function (c) { return c.garde === parts[0] && c.cle === parts[1] && ((c.type === 'NUIT') === (parts[2] === 'Nuit')); });
+  if (!crs.length) throw new Error('Cette garde n\'existe pas (ou plus).');
+  return { garde: parts[0], cle: parts[1], nature: parts[2], creneaux: crs,
+    debut: Math.min.apply(null, crs.map(function (c) { return c.debut; })), fin: Math.max.apply(null, crs.map(function (c) { return c.fin; })) };
+}
+
+// ======================= API : planning ===========================
+
+function apiAccueil(jeton) {
+  const ctx = contexte_(jeton);
+  const p = ctx.personne;
+  return {
+    nom: ctx.nom, prenom: ctx.nom.split(' ').filter(function (w) { return w !== w.toUpperCase(); }).join(' ') || ctx.nom,
+    centre: ctx.d.centre, garde: ctx.maGarde, couleur: ctx.maGarde ? ctx.d.gardes[ctx.maGarde].couleur : '#5c5853',
+    libelleGarde: ctx.maGarde ? 'Garde ' + ctx.maGarde : (p ? p.garde : ''),
+    trinome: ctx.maGarde ? trinomeDe_(ctx.d, ctx.maGarde, ctx.nom, ctx.aujourdhui) : '',
+    role: ctx.role, roleTxt: ctx.roleTxt, superAdmin: ctx.superAdmin,
+    gere: ctx.gere, gardeDefaut: ctx.gardeDefaut,
+    actives: ctx.actives.map(function (g) { return infoGarde_(ctx.d, g); }),
+    gardes: gardesDeclarables_(ctx, ctx.nom).slice(0, 6),
+    urlPlanning: ctx.ss.getUrl(), urlAgenda: urlAgenda_(ctx.d, jeton),
+  };
+}
+
+/** État de la garde d'un jour (tous les créneaux de ce jour pour cette garde). */
+function apiEtat(jeton, cle, garde) {
+  const ctx = contexte_(jeton);
+  garde = gardeValide_(ctx, garde);
+  const jours = [];
+  ctx.planning.creneaux.forEach(function (c) { if (c.garde === garde && jours.indexOf(c.cle) < 0) jours.push(c.cle); });
+  jours.sort();
+  if (!jours.length) throw new Error('Pas de planning pour la garde ' + garde + '.');
+  if (!cle || jours.indexOf(cle) < 0) cle = jours.filter(function (k) { return k >= ajouterJours(ctx.aujourdhui, -1); })[0] || jours[jours.length - 1];
+  const i = jours.indexOf(cle);
+  const crs = ctx.planning.creneaux.filter(function (c) { return c.cle === cle && c.garde === garde; });
+  const j = jourSemaine(cle);
+  const nomJour = JOURS[j].charAt(0).toUpperCase() + JOURS[j].slice(1);
+  return {
+    cle: cle, garde: garde, couleur: ctx.d.gardes[garde].couleur, precedent: i > 0 ? jours[i - 1] : null, suivant: i < jours.length - 1 ? jours[i + 1] : null,
+    actives: ctx.actives.map(function (g) { return infoGarde_(ctx.d, g); }),
+    titre: nomJour + ' ' + Number(cle.slice(8, 10)) + ' ' + MOIS[Number(cle.slice(5, 7)) - 1].toLowerCase(),
+    sousTitre: 'Garde ' + garde + ' · ' + (crs[0] && crs[0].ferie ? crs[0].ferie : crs.some(function (c) { return c.weekend; }) ? 'week-end' : 'nuit'),
+    creneaux: crs.map(function (c) {
+      const blocs = [];
+      const bloc = function (code, titre, sous) {
+        const lignes = [];
+        c.positions.filter(function (p) { return p.role === code; }).forEach(function (p) {
+          if (code === 'STAG') {
+            p.segments.forEach(function (s) { if (s.nom) lignes.push({ texte: s.nom, etat: cleNom(s.nom) === cleNom(p.titulaire) ? 'normal' : 'remplace', detail: (s.d > c.debut || s.f < c.fin) ? hh(s.d) + ' – ' + hh(s.f) : '' }); });
+            return;
+          }
+          if (p.segments.length === 1) {
+            const s = p.segments[0];
+            if (!s.nom) lignes.push({ texte: p.titulaire, etat: 'absent', detail: 'non remplacé' });
+            else lignes.push({ texte: s.nom, etat: cleNom(s.nom) === cleNom(p.titulaire) ? 'normal' : 'remplace', detail: cleNom(s.nom) === cleNom(p.titulaire) ? '' : (s.echange ? 'échange avec ' : 'remplace ') + nomCourt(p.titulaire) });
+          } else {
+            lignes.push({ etat: p.segments.some(function (s) { return !s.nom; }) ? 'absent' : 'partiel', sous: p.segments.map(function (s) {
+              return { texte: s.nom || (p.titulaire + ' · non remplacé'), detail: hh(s.d) + ' – ' + hh(s.f) };
+            }) });
+          }
+        });
+        if (code === 'STAG') c.renforts.forEach(function (x) { lignes.push({ texte: x.nom, etat: 'normal', detail: (x.d > c.debut || x.f < c.fin) ? hh(x.d) + ' – ' + hh(x.f) : 'en plus' }); });
+        if (lignes.length || code === 'STAG') blocs.push({ code: code, titre: titre, sous: sous, lignes: lignes });
+      };
+      if (c.poste !== null) bloc('POSTE', 'GARDE POSTÉE', 'VSAV 4 min');
+      bloc('AST1', 'AST 1', 'FPTSR');
+      bloc('AST2', 'AST 2', 'FPTSR');
+      if (c.poste === null) bloc('AST3', 'AST 3', 'VSAV ou EPC');
+      bloc('STAG', 'STAGIAIRE', '');
+      return { onglet: LIB_TYPE[c.type] + ' · ' + hh(c.debut) + ' – ' + hh(c.fin), blocs: blocs, engins: enginsDe_(c) };
+    }),
+  };
+}
+
+/** Gardes que je peux déclarer (les miennes, ou toutes celles d'une garde que je gère en mode « pour quelqu'un »). */
+function apiGardesADeclarer(jeton, pourAutrui, garde) {
+  const ctx = contexte_(jeton);
+  if (pourAutrui) {
+    garde = gardeValide_(ctx, garde);
+    exigerGestion_(ctx, garde);
+    return gardesDeclarables_(ctx, null, garde);
+  }
+  return gardesDeclarables_(ctx, ctx.nom);
+}
+
+function apiPersonnesDeGarde(jeton, id) {
+  const ctx = contexte_(jeton);
+  const g = trouverGarde_(ctx, id);
+  exigerGestion_(ctx, g.garde);
+  const noms = [];
+  g.creneaux.forEach(function (c) {
+    c.positions.forEach(function (p) { p.segments.forEach(function (s) { if (s.nom && noms.indexOf(s.nom) < 0) noms.push(s.nom); }); });
+  });
+  return noms.sort();
+}
+
+/** Remplaçants possibles (tout le centre), compétence égale d'abord, puis échanges avec un collègue de garde. */
+function apiCandidats(jeton, id, absent) {
+  const ctx = contexte_(jeton);
+  const g = trouverGarde_(ctx, id);
+  absent = absent && peutGerer_(ctx, g.garde) ? absent : ctx.nom;
+  const pris = {};
+  g.creneaux.forEach(function (c) {
+    c.positions.forEach(function (p) { p.segments.forEach(function (s) { if (s.nom) pris[cleNom(s.nom)] = true; }); });
+    c.renforts.forEach(function (x) { pris[cleNom(x.nom)] = true; });
+  });
+  const pa = ctx.d.personnes[cleNom(absent)];
+  const estStagiaire = !!(pa && pa.stagiaire);
+  const egaux = [], autres = [];
+  Object.keys(ctx.d.personnes).sort().forEach(function (k) {
+    const p = ctx.d.personnes[k];
+    if (pris[k] || k === cleNom(absent) || !p.disponible) return;
+    if (estStagiaire !== !!p.stagiaire) return;
+    if (estStagiaire) { egaux.push({ nom: p.nom, info: personneInfo_(ctx.d, p.nom) }); return; }
+    const manque = pa ? competencesManquantes(pa, p) : [];
+    if (!manque.length && p.renseigne) egaux.push({ nom: p.nom, info: personneInfo_(ctx.d, p.nom) });
+    else autres.push({ nom: p.nom, info: p.renseigne ? libGarde(p.garde) + ' · sans ' + manque.join(', ') : 'Compétences non renseignées' });
+  });
+  const echanges = [];
+  if (!estStagiaire) {
+    const monRole = {};
+    g.creneaux.forEach(function (c) { rolesDe_(c, absent).forEach(function (r) { monRole[r.role] = true; }); });
+    const vus = {};
+    g.creneaux.forEach(function (c) {
+      c.positions.forEach(function (p) {
+        if (p.role === 'STAG' || monRole[p.role]) return;
+        p.segments.forEach(function (s) {
+          if (!s.nom || cleNom(s.nom) === cleNom(absent) || vus[cleNom(s.nom)]) return;
+          vus[cleNom(s.nom)] = true;
+          echanges.push({ nom: s.nom, info: 'Est en ' + LIB_ROLE[p.role] + ' · vous échangez vos places' });
+        });
+      });
+    });
+  }
+  return { absent: absent, estStagiaire: estStagiaire, egaux: egaux, autres: autres, echanges: echanges, debut: g.debut, fin: g.fin };
+}
+
+/** Enregistre une déclaration. data = {id, absent, remplacant, debut, fin}. */
+function apiDeclarer(jeton, data) {
+  const lock = LockService.getDocumentLock();
+  if (!lock.tryLock(25000)) throw new Error('Le planning est occupé, réessaie dans quelques secondes.');
+  try {
+    let ctx = contexte_(jeton);
+    const g = trouverGarde_(ctx, data.id);
+    const absent = data.absent && peutGerer_(ctx, g.garde) ? nettoyer(data.absent) : ctx.nom;
+    if (!g.creneaux.some(function (c) { return rolesDe_(c, absent).length; })) throw new Error(absent + ' n\'est pas de garde sur ce créneau.');
+    const remplacant = nettoyer(data.remplacant || '');
+    if (remplacant && !ctx.d.personnes[cleNom(remplacant)]) throw new Error('Remplaçant inconnu.');
+    const partiel = data.debut !== null && data.debut !== undefined && (data.debut > g.debut || data.fin < g.fin);
+    const fmt = function (h) { const x = ((h % 24) + 24) % 24; return pad2(Math.floor(x)) + ':' + pad2(Math.round((x % 1) * 60)); };
+    const ferie = (ctx.d.calendrier.filter(function (x) { return x.cle === g.cle && x.garde === g.garde; })[0] || {}).ferie || '';
+    const sh = feuille(ctx.ss, ONGLET.REMP);
+    const ligne = Math.max(sh.getLastRow(), 1) + 1;
+    sh.getRange(ligne, 1, 1, ENTETE_REMP.length).setNumberFormat('@').setValues([[
+      libelleDate(g.cle, ferie, g.garde), g.garde, g.nature, absent, remplacant,
+      partiel ? fmt(data.debut) : '', partiel ? fmt(data.fin) : '',
+      'via appli · ' + Utilities.formatDate(new Date(), ctx.d.tz, 'dd/MM HH:mm'), '', ctx.nom,
+    ]]);
+    genererSansVerrou(ctx.ss, [g.cle.slice(0, 7)].concat(g.creneaux.map(function (c) { return c.mois; })));
+
+    ctx = contexte_(jeton);
+    const r = ctx.d.remplacements.filter(function (x) { return x.ligne === ligne; })[0];
+    const statut = r ? r.statut.join(' · ') : '';
+    const engins = trouverGarde_(ctx, data.id).creneaux.map(enginsDe_);
+    const pire = engins.filter(function (e) { return e.niveau === 'ko'; })[0] || engins.filter(function (e) { return e.niveau === 'moyen'; })[0] || engins[0];
+    const horaire = partiel ? hh(data.debut) + ' – ' + hh(data.fin) : hh(g.debut) + ' – ' + hh(g.fin);
+    const quand = JOURS_COURTS[jourSemaine(g.cle)].toLowerCase() + ' ' + g.cle.slice(8, 10) + '/' + g.cle.slice(5, 7) + ' · ' + g.nature.toLowerCase() + ' ' + horaire;
+    const estEchange = !!(r && r.echange);
+    notifier_(ctx, g.garde, '[Garde ' + g.garde + '] ' + (estEchange ? 'Échange ' + nomCourt(absent) + ' ↔ ' + nomCourt(remplacant) + ' · ' + quand
+      : nomCourt(absent) + ' absent ' + quand + (remplacant ? ' → ' + nomCourt(remplacant) : ' · NON REMPLACÉ')),
+      '<p><b>' + echapper_(absent) + '</b> ne peut pas assurer la garde du <b>' + echapper_(quand) + '</b>.</p>' +
+      '<p>Remplaçant : <b>' + echapper_(remplacant || 'pas encore trouvé') + '</b></p>' +
+      '<p>Engins : <b>' + echapper_(pire.texte) + '</b>' + (pire.messages.length ? '<br>' + pire.messages.map(echapper_).join('<br>') : '') + '</p>' +
+      '<p>Contrôle : ' + echapper_(statut) + '</p><p style="color:#777">Déclaré par ' + echapper_(ctx.nom) + ' via l\'appli.</p>');
+    return { ok: true, absent: absent, remplacant: remplacant, quand: quand, statut: statut, echange: estEchange,
+      niveau: /⛔/.test(statut) ? 'ko' : /⚠/.test(statut) ? 'moyen' : 'ok', engins: pire, garde: g.garde, cle: g.cle };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/** Mes déclarations à venir (et celles des gardes que je gère). */
+function apiMesDeclarations(jeton) {
+  const ctx = contexte_(jeton);
+  const out = [];
+  ctx.d.remplacements.forEach(function (r) {
+    if (!r.cle || r.cle < ctx.aujourdhui) return;
+    const moi = cleNom(r.par) === cleNom(ctx.nom) || cleNom(r.titulaire) === cleNom(ctx.nom);
+    if (!moi && !peutGerer_(ctx, r.garde)) return;
+    out.push({ ligne: r.ligne, cle: r.cle, garde: r.garde, date: libelleDate(r.cle, '', r.garde), creneau: LIB_TYPE[r.creneau] || '',
+      absent: r.titulaire || 'Stagiaire en plus', remplacant: r.remplacant,
+      horaire: r.de !== null ? hh(r.de) + ' – ' + hh(r.a) : '', statut: r.statut.join(' · '), moi: moi });
+  });
+  // statuts : recalculés par contexte_ (appliquerRemplacements a rempli r.statut)
+  return out.sort(function (a, b) { return a.cle < b.cle ? -1 : 1; });
+}
+
+/** « Je reprends ma garde » : supprime la déclaration. */
+function apiAnnuler(jeton, ligne, cle, absent) {
+  const lock = LockService.getDocumentLock();
+  if (!lock.tryLock(25000)) throw new Error('Le planning est occupé, réessaie dans quelques secondes.');
+  try {
+    const ctx = contexte_(jeton);
+    const sh = feuille(ctx.ss, ONGLET.REMP);
+    const r = ctx.d.remplacements.filter(function (x) { return x.ligne === ligne; })[0];
+    if (!r || r.cle !== cle || cleNom(r.titulaire || 'Stagiaire en plus') !== cleNom(absent)) throw new Error('Cette déclaration a changé entre-temps, recharge la page.');
+    const moi = cleNom(r.par) === cleNom(ctx.nom) || cleNom(r.titulaire) === cleNom(ctx.nom);
+    if (!moi && !peutGerer_(ctx, r.garde)) throw new Error('Tu ne peux annuler que tes propres déclarations.');
+    sh.deleteRow(ligne);
+    genererSansVerrou(ctx.ss, [cle.slice(0, 7), ajouterJours(cle, 2).slice(0, 7)]);
+    notifier_(ctx, r.garde, '[Garde ' + r.garde + '] Annulation : ' + nomCourt(r.titulaire || 'stagiaire') + ' reprend sa garde du ' + libelleDate(cle, '', '').replace(/^\S+ /, ''),
+      '<p><b>' + echapper_(r.titulaire || 'Stagiaire') + '</b> reprend sa garde (' + echapper_(libelleDate(cle, '', r.garde)) + ', ' + echapper_(LIB_TYPE[r.creneau] || '') + ').</p><p style="color:#777">Annulé par ' + echapper_(ctx.nom) + '.</p>');
+    return { ok: true };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/** Tableau de bord d'une garde (chef, adjoint, super admin). */
+function apiTableauBord(jeton, garde) {
+  const ctx = contexte_(jeton);
+  garde = gardeValide_(ctx, garde);
+  if (ctx.gere.indexOf(garde) < 0) garde = ctx.gere.filter(function (g) { return ctx.actives.indexOf(g) >= 0; })[0] || garde;
+  exigerGestion_(ctx, garde);
+  const aTraiter = [];
+  let nonRemplaces = 0, sousArmes = 0;
+  ctx.planning.creneaux.forEach(function (c) {
+    if (c.cle < ctx.aujourdhui || c.garde !== garde) return;
+    const absents = [];
+    c.positions.forEach(function (p) {
+      if (p.role === 'STAG') return;
+      p.segments.forEach(function (s) { if (!s.nom) absents.push(nomCourt(p.titulaire)); });
+    });
+    const e = enginsDe_(c);
+    if (!absents.length && e.niveau !== 'ko') return;
+    if (absents.length) nonRemplaces += absents.length;
+    if (e.niveau === 'ko') sousArmes++;
+    aTraiter.push({
+      cle: c.cle, garde: c.garde, quand: JOURS_COURTS[jourSemaine(c.cle)] + ' ' + c.cle.slice(8, 10) + '/' + c.cle.slice(5, 7) + ' · ' + LIB_TYPE[c.type],
+      texte: absents.length ? absents.join(', ') + ' absent' + (absents.length > 1 ? 's' : '') + ', pas de remplaçant' : 'Garde sous-armée',
+      detail: e.niveau === 'ko' ? e.texte + (e.messages[0] ? ' · ' + e.messages[0] : '') : (e.messages[0] || ''), niveau: absents.length ? 'ko' : 'moyen',
+    });
+  });
+  const moisCourant = ctx.aujourdhui.slice(0, 7);
+  let nbMois = 0;
+  const dernieres = [];
+  for (let i = ctx.d.remplacements.length - 1; i >= 0; i--) {
+    const r = ctx.d.remplacements[i];
+    if (!r.cle || r.garde !== garde) continue;
+    if (r.cle.slice(0, 7) === moisCourant) nbMois++;
+    if (dernieres.length < 6) dernieres.push({
+      texte: (r.titulaire ? nomCourt(r.titulaire) : 'Stagiaire en plus') + (r.remplacant ? (r.echange ? ' ↔ ' : ' → ') + nomCourt(r.remplacant) : ' · non remplacé'),
+      quand: JOURS_COURTS[jourSemaine(r.cle)] + ' ' + r.cle.slice(8, 10) + '/' + r.cle.slice(5, 7) + ' · ' + String(LIB_TYPE[r.creneau] || '').toLowerCase(),
+    });
+  }
+  return { garde: garde, couleur: ctx.d.gardes[garde].couleur, gere: ctx.gere.filter(function (g) { return ctx.actives.indexOf(g) >= 0; }),
+    nonRemplaces: nonRemplaces, sousArmes: sousArmes, nbMois: nbMois, aTraiter: aTraiter.slice(0, 12), dernieres: dernieres, urlPlanning: ctx.ss.getUrl() };
+}
+
+// ======================= API : vie de l'équipe ====================
+
+function resumeComps_(p) {
+  const garde = ORDRE_CASES.filter(function (c) { return p.comps[c]; })
+    .filter(function (c) { return !ORDRE_CASES.some(function (m) { return m !== c && p.comps[m] && (INCLUT[m] || []).indexOf(c) >= 0; }); });
+  return garde.length ? garde.join(' · ') : (p.renseigne ? 'Équipier' : 'Compétences non renseignées');
+}
+
+function agentsDe_(d, garde) {
+  const hors = garde === 'HG';
+  return Object.keys(d.personnes).map(function (k) { return d.personnes[k]; })
+    .filter(function (p) { return hors ? !/^[1-4]$/.test(p.garde) : p.garde === garde; })
+    .sort(function (a, b) { return a.ligne - b.ligne; })
+    .map(function (p) {
+      return { nom: p.nom, garde: p.garde, grade: p.grade, fonction: p.fonction, permis: p.permis, stagiaire: p.stagiaire,
+        isp: /^ISP/i.test(p.grade), resume: resumeComps_(p), remarque: p.remarque };
+    });
+}
+
+/** Écran « Mon équipe » d'une garde. garde = '1'..'4' ou 'HG' (hors garde, super admin). */
+function apiEquipe(jeton, garde) {
+  const ctx = contexte_(jeton);
+  garde = garde === 'HG' ? 'HG' : gardeValide_(ctx, garde);
+  if (garde === 'HG') { if (!ctx.superAdmin) throw new Error('Réservé au super admin.'); }
+  else {
+    if (ctx.gere.indexOf(garde) < 0) garde = ctx.gere[0] || garde;
+    exigerGestion_(ctx, garde);
+  }
+  const d = ctx.d;
+  const out = {
+    garde: garde, libelle: garde === 'HG' ? 'Hors garde' : 'Garde ' + garde, couleur: garde === 'HG' ? '#5c5853' : d.gardes[garde].couleur,
+    gere: ctx.gere, superAdmin: ctx.superAdmin, agents: agentsDe_(d, garde),
+    listes: { grades: LISTE_GRADES, permis: LISTE_PERMIS, fonctions: LISTE_FONCTIONS, competences: ORDRE_CASES, inclut: INCLUT,
+      codesFonction: FONCTIONS, codesPermis: PERMIS, gardes: GARDES_IDS.concat(STATUTS_HORS_GARDE) },
+    aujourdhui: ctx.aujourdhui,
+  };
+  // Mouvements à venir
+  out.mouvements = d.mouvements.filter(function (m) {
+    if (m.applique) return false;
+    const p = d.personnes[cleNom(m.agent)];
+    return garde === 'HG' ? ctx.superAdmin : ((p && p.garde === garde) || (m.champ === 'Garde' && gardeDe(m.valeur) === garde));
+  }).map(function (m) { return { ligne: m.ligne, date: m.cle ? m.cle.split('-').reverse().join('/') : '?', agent: m.agent, champ: m.champ, valeur: m.valeur }; });
+  // Historique
+  const hist = ctx.ss.getSheetByName(ONGLET.HIST);
+  out.historique = [];
+  if (hist && hist.getLastRow() > 1) {
+    const v = hist.getRange(2, 1, hist.getLastRow() - 1, 5).getValues();
+    for (let i = v.length - 1; i >= 0 && out.historique.length < 15; i--) {
+      if (garde !== 'HG' && String(v[i][2]) !== garde) continue;
+      out.historique.push({ quand: v[i][0] instanceof Date ? Utilities.formatDate(v[i][0], d.tz, 'dd/MM HH:mm') : String(v[i][0]),
+        par: nomCourt(v[i][1]), agent: String(v[i][3]), texte: String(v[i][4]) });
+    }
+  }
+  if (garde === 'HG') return out;
+  const G = d.gardes[garde];
+  out.reglages = { active: G.active, chef: G.chef, adjoint: G.adjoint, stagiaireDefaut: G.stagiaireDefaut, notifications: G.notifications.join(', '),
+    p1: { mardi: 'T' + (G.p1Fixe[2] + 1), mercredi: 'T' + (G.p1Fixe[3] + 1), jeudi: 'T' + (G.p1Fixe[4] + 1), lundi: 'T' + (G.p1Lundi + 1), weekend: 'T' + (G.p1Weekend + 1) } };
+  const versions = (d.trinomes[garde] || []).map(function (v) {
+    return { depuis: v.depuis, date: v.depuis === '0000-00-00' ? 'début' : v.depuis.split('-').reverse().join('/'),
+      liste: v.liste.map(function (t) { return { id: t.id, nom: t.nom, membres: t.membres }; }) };
+  });
+  let courante = 0;
+  versions.forEach(function (v, i) { if (v.depuis <= ctx.aujourdhui) courante = i; });
+  versions.forEach(function (v, i) { v.etat = i < courante ? 'passee' : i === courante ? 'en cours' : 'à venir'; });
+  out.trinomes = versions;
+  out.candidatsTrinome = Object.keys(d.personnes).map(function (k) { return d.personnes[k]; })
+    .filter(function (p) { return p.disponible && !p.stagiaire && (p.garde === garde || ctx.superAdmin); })
+    .sort(function (a, b) { return (a.garde === garde ? 0 : 1) - (b.garde === garde ? 0 : 1) || (cleNom(a.nom) < cleNom(b.nom) ? -1 : 1); })
+    .map(function (p) { return { nom: p.nom, info: libGarde(p.garde) + ' · ' + resumeComps_(p) }; });
+  out.stagiaires = Object.keys(d.personnes).map(function (k) { return d.personnes[k]; })
+    .filter(function (p) { return p.disponible && p.stagiaire; }).map(function (p) { return p.nom; }).sort();
+  return out;
+}
+
+function agentGerable_(ctx, nom) {
+  const p = ctx.d.personnes[cleNom(nom)];
+  if (!p) throw new Error('Agent introuvable : ' + nom);
+  if (!ctx.superAdmin && !(/^[1-4]$/.test(p.garde) && peutGerer_(ctx, p.garde))) throw new Error('Cet agent n\'est pas dans une garde que tu gères.');
+  return p;
+}
+
+/** Fiche d'un agent. */
+function apiAgent(jeton, nom) {
+  const ctx = contexte_(jeton);
+  const p = agentGerable_(ctx, nom);
+  const tri = [];
+  GARDES_IDS.forEach(function (g) {
+    (ctx.d.trinomes[g] || []).forEach(function (v) {
+      v.liste.forEach(function (t) {
+        if (t.membres.map(cleNom).indexOf(cleNom(p.nom)) >= 0 && (v.depuis >= ctx.aujourdhui || trinomesAu(ctx.d, g, ctx.aujourdhui) === v.liste)) {
+          tri.push('Garde ' + g + ' · ' + t.nom + (v.depuis > ctx.aujourdhui ? ' (à partir du ' + v.depuis.split('-').reverse().join('/') + ')' : ''));
+        }
+      });
+    });
+  });
+  return { nom: p.nom, garde: p.garde, grade: p.grade, permis: p.permis, fonction: p.fonction, stagiaire: p.stagiaire,
+    remarque: p.remarque, comps: ORDRE_CASES.reduce(function (o, c) { o[c] = !!p.comps[c]; return o; }, {}),
+    trinomes: tri, mouvements: ctx.d.mouvements.filter(function (m) { return !m.applique && cleNom(m.agent) === cleNom(p.nom); })
+      .map(function (m) { return { ligne: m.ligne, date: m.cle ? m.cle.split('-').reverse().join('/') : '?', champ: m.champ, valeur: m.valeur }; }) };
+}
+
+function premiereLigneLibre_(sh, col) {
+  const last = sh.getLastRow();
+  if (last < 2) return 2;
+  const v = sh.getRange(2, col, last - 1, 1).getValues();
+  let i = v.length;
+  while (i > 0 && !nettoyer(v[i - 1][0])) i--;
+  return i + 2;
+}
+
+/**
+ * Crée ou modifie un agent.
+ * data = { nouveau, nom | nomFamille + prenom, garde, grade, permis, fonction, stagiaire, comps:{}, remarque, dateEffet }
+ * Un changement de garde avec une date d'effet future devient un mouvement planifié.
+ */
+function apiEnregistrerAgent(jeton, data) {
+  const lock = LockService.getDocumentLock();
+  if (!lock.tryLock(25000)) throw new Error('Le planning est occupé, réessaie dans quelques secondes.');
+  try {
+    const ctx = contexte_(jeton);
+    const d = ctx.d, ss = ctx.ss;
+    const sh = feuille(ss, ONGLET.EFFECTIF);
+    const garde = gardeDe(data.garde) || nettoyer(data.garde);
+    if (GARDES_IDS.concat(STATUTS_HORS_GARDE).indexOf(garde) < 0) throw new Error('Garde inconnue : ' + garde);
+    const comps = fermeture(data.comps || {});
+    const cases = ORDRE_CASES.map(function (c) { return !!comps[c]; });
+    const avert = [];
+    let nom, garDeJournal;
+
+    if (data.nouveau) {
+      const fam = nettoyer(data.nomFamille).toUpperCase();
+      const pre = nettoyer(data.prenom).toLowerCase().replace(/(^|[\s-])(\S)/g, function (m, a, b) { return a + b.toUpperCase(); });
+      if (!fam || !pre) throw new Error('Nom et prénom obligatoires.');
+      nom = fam + ' ' + pre;
+      if (d.personnes[cleNom(nom)]) throw new Error(nom + ' existe déjà dans l\'effectif.');
+      if (!ctx.superAdmin && !(/^[1-4]$/.test(garde) && peutGerer_(ctx, garde))) throw new Error('Tu peux ajouter un agent seulement dans ta garde.');
+      const ligne = premiereLigneLibre_(sh, d.colEffectif['Nom'] || 3);
+      sh.getRange(ligne, 1, 1, ENTETE_EFFECTIF.length).setValues([[garde, nettoyer(data.grade), nom, nettoyer(data.permis), nettoyer(data.fonction), !!data.stagiaire]
+        .concat(cases).concat([nettoyer(data.remarque)])]);
+      journaliser(ss, ctx.nom, garde, nom, 'Nouvel agent : ' + [libGarde(garde), data.grade, data.fonction, data.permis, data.stagiaire ? 'stagiaire' : ''].filter(String).join(' · '));
+      garDeJournal = garde;
+      trierEffectif(ss);
+    } else {
+      const p = agentGerable_(ctx, data.nom);
+      nom = p.nom; garDeJournal = /^[1-4]$/.test(p.garde) ? p.garde : garde;
+      const modifs = [];
+      const champ = function (lib, ancien, nouveau) {
+        if (nettoyer(ancien) === nettoyer(nouveau)) return;
+        ecrireChampEffectif(ss, d, p, lib, nouveau);
+        modifs.push(lib + ' : ' + (nettoyer(ancien) || '—') + ' → ' + (nettoyer(nouveau) || '—'));
+      };
+      champ('Grade', p.grade, data.grade);
+      champ('Permis', p.permis, data.permis);
+      champ('Fonction', p.fonction, data.fonction);
+      champ('Remarque', p.remarque, data.remarque);
+      if (!!p.stagiaire !== !!data.stagiaire) { ecrireChampEffectif(ss, d, p, 'Stagiaire', !!data.stagiaire); modifs.push(data.stagiaire ? 'devient stagiaire' : 'n\'est plus stagiaire'); }
+      const plus = ORDRE_CASES.filter(function (c) { return comps[c] && !p.comps[c]; });
+      const moins = ORDRE_CASES.filter(function (c) { return !comps[c] && p.comps[c]; });
+      if (plus.length || moins.length) {
+        ecrireCompetences(ss, d, p, comps);
+        modifs.push('Compétences : ' + plus.map(function (c) { return '+ ' + c; }).concat(moins.map(function (c) { return '− ' + c; })).join(', '));
+      }
+      if (garde !== p.garde) {
+        if (!ctx.superAdmin && !peutGerer_(ctx, p.garde)) throw new Error('Seul le chef de sa garde actuelle peut le changer de garde.');
+        const effet = cleDate(data.dateEffet, d.tz);
+        if (effet && effet > ctx.aujourdhui) {
+          feuille(ss, ONGLET.MVT).appendRow([dateMidi(effet), p.nom, 'Garde', garde, ctx.nom, new Date(), '']);
+          modifs.push('Changement prévu le ' + effet.split('-').reverse().join('/') + ' : ' + libGarde(p.garde) + ' → ' + libGarde(garde));
+        } else {
+          ecrireChampEffectif(ss, d, p, 'Garde', garde);
+          modifs.push('Garde : ' + libGarde(p.garde) + ' → ' + libGarde(garde));
+        }
+        // Encore dans un trinôme en cours ou à venir ?
+        GARDES_IDS.forEach(function (g) {
+          if (g === garde) return;
+          (d.trinomes[g] || []).forEach(function (v) {
+            if (v.depuis < ctx.aujourdhui && trinomesAu(d, g, ctx.aujourdhui) !== v.liste) return;
+            v.liste.forEach(function (t) {
+              if (t.membres.map(cleNom).indexOf(cleNom(p.nom)) >= 0) avert.push(p.nom + ' est encore dans le ' + t.nom + ' de la garde ' + g + ' : pense à modifier les trinômes à partir de la date de son départ.');
+            });
+          });
+          if (cleNom(d.gardes[g].stagiaireDefaut) === cleNom(p.nom)) avert.push(p.nom + ' est le stagiaire par défaut de la garde ' + g + ' : pense à le changer dans les réglages.');
+        });
+      }
+      if (!modifs.length) return { ok: true, message: 'Aucune modification.', avertissements: [] };
+      modifs.forEach(function (m) { journaliser(ss, ctx.nom, garDeJournal, p.nom, m); });
+      if (garde !== p.garde) trierEffectif(ss);
+      if (!ctx.superAdmin) notifierAdmin_(ctx, '[Effectif] ' + p.nom + ' modifié par ' + nomCourt(ctx.nom), '<p>' + modifs.map(echapper_).join('<br>') + '</p>');
+    }
+    if (data.nouveau && !ctx.superAdmin) notifierAdmin_(ctx, '[Effectif] Nouvel agent : ' + nom, '<p>Ajouté par ' + echapper_(ctx.nom) + ' en ' + echapper_(libGarde(garde)) + '.</p>');
+    genererSansVerrou(ss, moisProches(d));
+    return { ok: true, nom: nom, message: data.nouveau ? nom + ' est ajouté à l\'effectif.' : 'Fiche enregistrée.', avertissements: avert };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/** Lien personnel d'un agent pour le lui envoyer (nouveau = révoque l'ancien). */
+function apiLienAgent(jeton, nom, nouveau) {
+  const ctx = contexte_(jeton);
+  const p = agentGerable_(ctx, nom);
+  const lien = lienDe_(ctx.d, p.nom, !!nouveau);
+  if (nouveau) journaliser(ctx.ss, ctx.nom, p.garde, p.nom, 'Nouveau lien personnel (l\'ancien ne marche plus)');
+  return { nom: p.nom, lien: lien, prenom: p.nom.split(' ').filter(function (w) { return w !== w.toUpperCase(); }).join(' ') };
+}
+
+/**
+ * Nouvelle composition des trinômes d'une garde, à partir d'une date.
+ * liste = [{nom, membres:[3 noms]}] pour T1, T2, T3. Remplace une version existante à la même date.
+ */
+function apiEnregistrerTrinomes(jeton, garde, depuis, liste) {
+  const lock = LockService.getDocumentLock();
+  if (!lock.tryLock(25000)) throw new Error('Le planning est occupé, réessaie dans quelques secondes.');
+  try {
+    const ctx = contexte_(jeton);
+    garde = gardeValide_(ctx, garde);
+    exigerGestion_(ctx, garde);
+    const d = ctx.d, ss = ctx.ss;
+    const k = cleDate(depuis, d.tz);
+    if (!k) throw new Error('Date de début manquante.');
+    if (!Array.isArray(liste) || liste.length !== 3) throw new Error('Il faut les 3 trinômes.');
+    const vus = {};
+    liste.forEach(function (t, i) {
+      t.membres = (t.membres || []).map(nettoyer).filter(String);
+      if (!t.membres.length) throw new Error('Le trinôme T' + (i + 1) + ' est vide.');
+      t.membres.forEach(function (n) {
+        if (!d.personnes[cleNom(n)]) throw new Error(n + ' n\'est pas dans l\'effectif.');
+        if (vus[cleNom(n)]) throw new Error(n + ' est dans deux trinômes.');
+        vus[cleNom(n)] = true;
+      });
+    });
+    const sh = feuille(ss, ONGLET.TRI);
+    const v = sh.getDataRange().getValues();
+    for (let i = v.length - 1; i >= 1; i--) {
+      if (gardeDe(v[i][0]) === garde && (cleDate(v[i][1], d.tz) || '0000-00-00') === k) sh.deleteRow(i + 1);
+    }
+    const lignes = liste.map(function (t, i) {
+      return [garde, dateMidi(k), 'T' + (i + 1), nettoyer(t.nom) || 'T' + (i + 1), t.membres[0] || '', t.membres[1] || '', t.membres[2] || ''];
+    });
+    sh.getRange(Math.max(sh.getLastRow(), 1) + 1, 1, 3, ENTETE_TRI.length).setValues(lignes);
+    journaliser(ss, ctx.nom, garde, '', 'Trinômes à partir du ' + k.split('-').reverse().join('/') + ' : ' +
+      liste.map(function (t, i) { return 'T' + (i + 1) + ' ' + nettoyer(t.nom) + ' (' + t.membres.map(nomCourt).join(', ') + ')'; }).join(' · '));
+    if (!ctx.superAdmin) notifierAdmin_(ctx, '[Garde ' + garde + '] Trinômes modifiés à partir du ' + k.split('-').reverse().join('/'), '<p>Par ' + echapper_(ctx.nom) + '</p>');
+    const mois = [];
+    for (let m = k.slice(0, 7); m <= ajouterJours(k, 400).slice(0, 7); m = ajouterJours(m + '-01', 32).slice(0, 7)) mois.push(m);
+    genererSansVerrou(ss, mois);
+    return { ok: true };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/** Supprime une composition future des trinômes. */
+function apiSupprimerTrinomes(jeton, garde, depuis) {
+  const ctx = contexte_(jeton);
+  exigerGestion_(ctx, garde);
+  if (!(depuis > ctx.aujourdhui)) throw new Error('Seule une composition à venir peut être supprimée.');
+  const sh = feuille(ctx.ss, ONGLET.TRI);
+  const v = sh.getDataRange().getValues();
+  for (let i = v.length - 1; i >= 1; i--) if (gardeDe(v[i][0]) === garde && cleDate(v[i][1], ctx.d.tz) === depuis) sh.deleteRow(i + 1);
+  journaliser(ctx.ss, ctx.nom, garde, '', 'Composition des trinômes du ' + depuis.split('-').reverse().join('/') + ' supprimée');
+  generer(ctx.ss, null);
+  return { ok: true };
+}
+
+/** Réglages d'une garde. Chef / adjoint : stagiaire, e-mails, rotation. Super admin : aussi chef, adjoint, active. */
+function apiEnregistrerReglages(jeton, garde, data) {
+  const ctx = contexte_(jeton);
+  garde = gardeValide_(ctx, garde);
+  exigerGestion_(ctx, garde);
+  const G = ctx.d.gardes[garde];
+  const sh = feuille(ctx.ss, ONGLET.GARDES);
+  const modifs = [];
+  const T = ['T1', 'T2', 'T3'];
+  const ecrire = function (col, lib, ancien, nouveau) {
+    if (nettoyer(ancien) === nettoyer(nouveau)) return;
+    sh.getRange(G.ligne, col).setValue(nouveau);
+    modifs.push(lib + ' : ' + (nettoyer(ancien) || '—') + ' → ' + (nettoyer(nouveau) || '—'));
+  };
+  if (!G.ligne) throw new Error('Ligne de la garde ' + garde + ' absente de l\'onglet Gardes.');
+  ecrire(6, 'Stagiaire par défaut', G.stagiaireDefaut, data.stagiaireDefaut || '');
+  const mails = String(data.notifications || '').split(/[\s,;]+/).filter(function (x) { return /@/.test(x); }).join(', ');
+  ecrire(12, 'E-mails', G.notifications.join(', '), mails);
+  const p1 = data.p1 || {};
+  [[7, 'P1 le mardi', G.p1Fixe[2], p1.mardi], [8, 'P1 le mercredi', G.p1Fixe[3], p1.mercredi], [9, 'P1 le jeudi', G.p1Fixe[4], p1.jeudi],
+   [10, 'P1 du 1er lundi', G.p1Lundi, p1.lundi], [11, 'P1 du 1er week-end', G.p1Weekend, p1.weekend]].forEach(function (x) {
+    if (T.indexOf(x[3]) >= 0) ecrire(x[0], x[1], T[x[2]], x[3]);
+  });
+  if (ctx.superAdmin) {
+    ecrire(4, 'Chef', G.chef, data.chef || '');
+    ecrire(5, 'Adjoint', G.adjoint, data.adjoint || '');
+    if (data.active !== undefined && !!data.active !== !!G.active) { sh.getRange(G.ligne, 2).setValue(!!data.active); modifs.push(data.active ? 'Garde activée' : 'Garde désactivée'); }
+  }
+  if (!modifs.length) return { ok: true, message: 'Aucune modification.' };
+  modifs.forEach(function (m) { journaliser(ctx.ss, ctx.nom, garde, '', m); });
+  if (!ctx.superAdmin) notifierAdmin_(ctx, '[Garde ' + garde + '] Réglages modifiés', '<p>' + modifs.map(echapper_).join('<br>') + '</p><p>Par ' + echapper_(ctx.nom) + '</p>');
+  generer(ctx.ss, null);
+  return { ok: true, message: 'Réglages enregistrés.' };
+}
+
+function apiAnnulerMouvement(jeton, ligne) {
+  const ctx = contexte_(jeton);
+  const m = ctx.d.mouvements.filter(function (x) { return x.ligne === ligne; })[0];
+  if (!m || m.applique) throw new Error('Ce changement n\'existe plus ou a déjà été appliqué.');
+  agentGerable_(ctx, m.agent);
+  feuille(ctx.ss, ONGLET.MVT).deleteRow(ligne);
+  const p = ctx.d.personnes[cleNom(m.agent)];
+  journaliser(ctx.ss, ctx.nom, p ? p.garde : '', m.agent, 'Changement annulé : ' + m.champ + ' → ' + m.valeur + ' prévu le ' + (m.cle || '?').split('-').reverse().join('/'));
+  return { ok: true };
+}
+
+// ======================= Outils ===================================
+
+function notifier_(ctx, garde, sujet, html) {
+  const to = (ctx.d.gardes[garde] ? ctx.d.gardes[garde].notifications : []).slice();
+  if (ctx.d.copieSuperAdmin && ctx.d.emailSuperAdmin && to.indexOf(ctx.d.emailSuperAdmin) < 0) to.push(ctx.d.emailSuperAdmin);
+  if (!to.length) return;
+  try {
+    MailApp.sendEmail({ to: to.join(','), subject: sujet, htmlBody: html + '<p><a href="' + ctx.ss.getUrl() + '">Ouvrir le planning</a></p>', name: 'Planning Garde ' + garde });
+  } catch (e) { console.error('E-mail non envoyé : ' + e); }
+}
+
+function notifierAdmin_(ctx, sujet, html) {
+  if (!ctx.d.emailSuperAdmin) return;
+  try {
+    MailApp.sendEmail({ to: ctx.d.emailSuperAdmin, subject: sujet, htmlBody: html + '<p style="color:#777">Détail dans l\'onglet Historique.</p>', name: 'Planning ' + ctx.d.centre });
+  } catch (e) { console.error('E-mail non envoyé : ' + e); }
+}
+
+function echapper_(s) {
+  return String(s === null || s === undefined ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+// ======================= Agenda « Mes gardes » (abonnement iCal) ===
+
+function urlAgenda_(d, jeton) {
+  const url = urlAppli_(d);
+  return url ? url + '?id=' + String(jeton).replace(/[^A-Za-z0-9]/g, '') + '&agenda=1' : '';
+}
+
+/** Flux iCal personnel : toutes les gardes de la personne (toutes gardes confondues, remplacements compris). */
+function agendaIcs_(jeton) {
+  let ctx;
+  try { ctx = contexte_(jeton); } catch (err) {
+    return calendrierIcs_('Mes gardes · lien invalide', []);
+  }
+  const LIB = { POSTE: 'Garde postée', AST1: 'AST 1', AST2: 'AST 2', AST3: 'AST 3', STAG: 'Stagiaire' };
+  const ENG = { POSTE: ' (VSAV 4 min)', AST1: ' (FPTSR)', AST2: ' (FPTSR)', AST3: ' (VSAV ou EPC)', STAG: '' };
+  const depuis = ajouterJours(ctx.aujourdhui, -31);
+  const evs = [];
+  ctx.planning.creneaux.forEach(function (c) {
+    if (c.cle < depuis) return;
+    rolesDe_(c, ctx.nom).forEach(function (r, j) {
+      const autre = ctx.maGarde && c.garde !== ctx.maGarde ? ' · G' + c.garde : '';
+      const titre = (r.role === 'POSTE' ? '🟡 ' : '🚒 ') + LIB[r.role] + ' · ' + LIB_TYPE[c.type] + (c.ferie ? ' · ' + c.ferie : '') + autre;
+      const avec = [];
+      c.positions.forEach(function (p) {
+        if (p.role !== r.role) return;
+        p.segments.forEach(function (s) { if (s.nom && cleNom(s.nom) !== cleNom(ctx.nom) && avec.indexOf(nomCourt(s.nom)) < 0) avec.push(nomCourt(s.nom)); });
+      });
+      const desc = 'Garde ' + c.garde + ' · ' + hh(r.d) + ' – ' + hh(r.f) + '\nTu es en ' + LIB[r.role] + ENG[r.role] +
+        (avec.length ? '\nAvec : ' + avec.join(', ') : '') + '\nEngins : ' + enginsDe_(c).texte +
+        '\n\nUne absence ? Déclare-la dans l\'appli.';
+      evs.push(evenementIcs_('g' + c.garde + '-' + c.cle + '-' + c.type + '-' + r.role + '-' + j, c.cle, r.d, r.f, titre, desc));
+    });
+  });
+  return calendrierIcs_('Mes gardes · ' + ctx.d.centre, evs);
+}
+
+function calendrierIcs_(nom, evs) {
+  const l = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//CIS Pont-de-Veyle//Planning//FR', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH',
+    'X-WR-CALNAME:' + nom, 'X-APPLE-CALENDAR-COLOR:#A51D1D', 'X-WR-TIMEZONE:Europe/Paris',
+    'REFRESH-INTERVAL;VALUE=DURATION:PT1H', 'X-PUBLISHED-TTL:PT1H',
+    'BEGIN:VTIMEZONE', 'TZID:Europe/Paris',
+    'BEGIN:STANDARD', 'DTSTART:19701025T030000', 'RRULE:FREQ=YEARLY;BYMONTH=10;BYDAY=-1SU', 'TZOFFSETFROM:+0200', 'TZOFFSETTO:+0100', 'TZNAME:CET', 'END:STANDARD',
+    'BEGIN:DAYLIGHT', 'DTSTART:19700329T020000', 'RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=-1SU', 'TZOFFSETFROM:+0100', 'TZOFFSETTO:+0200', 'TZNAME:CEST', 'END:DAYLIGHT',
+    'END:VTIMEZONE'];
+  evs.forEach(function (e) { e.forEach(function (x) { l.push(x); }); });
+  l.push('END:VCALENDAR');
+  return l.map(plierIcs_).join('\r\n') + '\r\n';
+}
+
+function evenementIcs_(uid, cle, debut, fin, titre, desc) {
+  const dt = function (h) {
+    const k = ajouterJours(cle, Math.floor(h / 24)), x = h % 24;
+    return k.replace(/-/g, '') + 'T' + pad2(Math.floor(x)) + pad2(Math.round((x % 1) * 60)) + '00';
+  };
+  const esc = function (t) { return String(t).replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\n/g, '\\n'); };
+  return ['BEGIN:VEVENT', 'UID:' + uid + '@cis-pdv',
+    'DTSTAMP:' + Utilities.formatDate(new Date(), 'UTC', "yyyyMMdd'T'HHmmss'Z'"),
+    'DTSTART;TZID=Europe/Paris:' + dt(debut), 'DTEND;TZID=Europe/Paris:' + dt(fin),
+    'SUMMARY:' + esc(titre), 'LOCATION:' + esc('CIS Pont-de-Veyle'), 'DESCRIPTION:' + esc(desc),
+    'BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:' + esc(titre), 'TRIGGER:-PT1H', 'END:VALARM',
+    'END:VEVENT'];
+}
+
+/** Lignes iCal de 75 octets maximum (RFC 5545). */
+function plierIcs_(ligne) {
+  const out = [];
+  let s = ligne;
+  const octets = function (t) { return Utilities.newBlob(t).getBytes().length; };
+  while (octets(s) > 74) {
+    let i = Math.min(s.length, 70);
+    while (i > 1 && octets(s.slice(0, i)) > 74) i--;
+    if (/[\uD800-\uDBFF]/.test(s.charAt(i - 1))) i--;
+    out.push(s.slice(0, i));
+    s = ' ' + s.slice(i);
+  }
+  out.push(s);
+  return out.join('\r\n');
+}
