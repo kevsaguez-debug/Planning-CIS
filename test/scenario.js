@@ -27,7 +27,7 @@ let d;
 test('lecture des données', () => {
   d = G.lireDonnees(ss);
   assert.strictEqual(Object.keys(d.personnes).length, 59);
-  eqJ(G.gardesActives(d), ['1', '2']);
+  eqJ(G.gardesActives(d), ['1', '2', '4']);
   assert.strictEqual(d.gardes['2'].chef, 'RION Thierry');
   assert.strictEqual(d.gardes['2'].adjoint, 'GIGANTE Eric');
   eqJ(['3', '4'].map(g => d.gardes[g].chef + ' / ' + d.gardes[g].adjoint), ['LAMIRAL Frédéric / GARAUDE Cyril', 'BROYER Christophe / BROYER Emilien']);
@@ -43,7 +43,9 @@ test('calendrier conforme au planning officiel 2027 (chaque jour a une seule gar
   assert.strictEqual(new Set(jours).size, 365, 'chaque jour de 2027 une seule fois');
   const g = k => d.calendrier.find(x => x.cle === k).garde;
   eqJ(['2027-01-01', '2027-05-08', '2027-11-11', '2027-12-01', '2027-12-25', '2028-01-01'].map(g), ['1', '3', '4', '3', '3', '2']);
-  assert.strictEqual(d.calendrier.filter(x => x.ferie).length, 11); // 10 en 2027 + 1er janvier 2028 (Pentecôte = SPP, en note)
+  assert.strictEqual(d.calendrier.filter(x => x.ferie).length, 11);
+  const c4 = G.construirePlanning(d).creneaux.filter(c => c.garde === '4');
+  assert(c4.length > 20 && c4.every(c => c.cle <= '2027-03-31'), 'garde 4 planifiée jusqu\'au 31/03 seulement'); // 10 en 2027 + 1er janvier 2028 (Pentecôte = SPP, en note)
 });
 
 test('génération de toute l\'année', () => {
@@ -62,7 +64,7 @@ const planning = () => { const dd = G.lireDonnees(ss); const p = G.construirePla
 
 test('équité des trinômes (nuits P1/P2/P3 et heures postées)', () => {
   const { p } = planning();
-  ['1', '2'].forEach(g => {
+  ['1', '2', '4'].forEach(g => {
     const n = [0, 1, 2].map(t => [0, 1, 2].map(r => p.creneaux.filter(c => c.garde === g && c.type === 'NUIT' && c.ordre[r] === t).length));
     const h = [0, 1, 2].map(t => p.creneaux.filter(c => c.garde === g && c.poste === t).reduce((s, c) => s + (c.fin - c.debut), 0));
     console.log('   garde ' + g + ' · nuits P1/P2/P3 par trinôme', JSON.stringify(n), '· heures postées', JSON.stringify(h));
@@ -153,7 +155,7 @@ test('équipe : compétences, nouvelle recrue, lien', () => {
   assert(/enregistrée/.test(r.message));
   assert(G.lireDonnees(ss).personnes[G.cleNom('BOSSET Cyril')].comps.COD2);
   const hist = ss.getSheetByName('Historique');
-  assert(/\+ COD2/.test(hist.cell(2, 5)), hist.cell(2, 5));
+  assert(/\+ COD2/.test(hist.cell(hist.getLastRow(), 5)), hist.cell(hist.getLastRow(), 5));
   assert(G.__mails.some(m => /\[Effectif\] BOSSET/.test(m.subject)), 'super admin prévenu');
   const n = G.apiEnregistrerAgent(BEN, { nouveau: true, nomFamille: 'martin', prenom: 'jean-paul', garde: '1', grade: 'SA2', permis: 'COD 0', fonction: 'INT', stagiaire: true, comps: { COD0: true } });
   assert.strictEqual(n.nom, 'MARTIN Jean-Paul');
@@ -177,6 +179,11 @@ test('changement de garde daté puis appliqué', () => {
   let dd = G.lireDonnees(ss);
   assert.strictEqual(dd.personnes[G.cleNom('TURCHET Clément')].garde, '1');
   assert(dd.mouvements.some(m => m.agent === 'TURCHET Clément' && !m.applique));
+  const membres = (g, k) => G.trinomesAu(dd, g, k).map(t => t.membres.join('/'));
+  assert(membres('1', '2027-01-31')[0].includes('TURCHET'), 'encore dans son trinôme avant son départ');
+  eqJ(membres('1', '2027-02-01')[0], 'SAGUEZ Kevin/BOSSET Cyril', 'retiré du trinôme à la date de départ');
+  eqJ(membres('4', '2027-03-01')[2], 'LECKHEHAL Yann', 'départs du 01/03 retirés dès l\'initialisation');
+  assert(membres('4', '2027-02-28')[2].includes('DUROCHAT'));
   setHorloge(new Date('2027-02-02T08:00:00+01:00'));
   G.apiAccueil(KEV); // applique les mouvements dus
   dd = G.lireDonnees(ss);
@@ -200,16 +207,16 @@ test('trinômes datés', () => {
     { nom: 'Trinôme Benoît', membres: ['BONNEFOY Benoît', 'GUILBAUD Hugues', 'AUSSEL Jean Baptiste'] },
   ]);
   const { p } = planning();
-  const avant = p.creneaux.find(c => c.garde === '1' && c.cle === '2027-02-26');
+  const avant = p.creneaux.find(c => c.garde === '1' && c.cle === '2027-01-29'); // TURCHET a quitté la garde 1 le 01/02
   const apres = p.creneaux.find(c => c.garde === '1' && c.cle === '2027-03-10');
   const noms = c => c.positions.map(x => x.titulaire);
   assert(noms(avant).includes('TURCHET Clément'));
   assert(noms(apres).includes('MARTIN Jean-Paul') && !noms(apres).includes('TURCHET Clément'));
   assert.throws(() => G.apiEnregistrerTrinomes(BEN, '1', '2027-04-01', [{ nom: 'a', membres: ['SAGUEZ Kevin'] }, { nom: 'b', membres: ['SAGUEZ Kevin'] }, { nom: 'c', membres: ['PATRU Marion'] }]), /deux trinômes/);
   const q = G.apiEquipe(BEN, '1');
-  eqJ(q.trinomes.map(v => v.etat), ['en cours', 'à venir']);
+  eqJ(q.trinomes.map(v => v.etat), ['en cours', 'à venir', 'à venir']); // 01/02 : départ de TURCHET, 01/03 : nouvelle composition
   G.apiSupprimerTrinomes(BEN, '1', '2027-03-01');
-  assert.strictEqual(G.apiEquipe(BEN, '1').trinomes.length, 1);
+  assert.strictEqual(G.apiEquipe(BEN, '1').trinomes.length, 2);
 });
 
 test('réglages : stagiaire, e-mails, super admin', () => {

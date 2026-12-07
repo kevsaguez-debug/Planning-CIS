@@ -21,7 +21,11 @@ let horloge = null; // Date simulée (aujourd'hui)
 const fakeNow = () => (horloge ? new Date(horloge.getTime()) : new Date());
 
 class Feuille {
-  constructor(ss, nom) { this.ss = ss; this.nom = nom; this.v = []; this.protections = []; this.filtre = null; this.maxRows = 1000; this.maxCols = 26; this.validations = {}; }
+  constructor(ss, nom) {
+    this.ss = ss; this.nom = nom; this.v = []; this.protections = []; this.filtre = null; this.maxRows = 1000; this.maxCols = 26; this.validations = {};
+    // mise en forme mémorisée (pour l'aperçu visuel)
+    this.st = {}; this.cw = {}; this.rh = {}; this.merges = []; this.cf = []; this.notes = {}; this.tab = null; this.gel = [0, 0]; this.cachees = {};
+  }
   getName() { return this.nom; }
   setName(n) { this.nom = n; return this; }
   getParent() { return this.ss; }
@@ -43,14 +47,26 @@ class Feuille {
   getDataRange() { return plage(this, 1, 1, Math.max(this.getLastRow(), 1), Math.max(this.getLastColumn(), 1)); }
   deleteRow(r) { this.v.splice(r - 1, 1); return this; }
   appendRow(row) { const r = this.getLastRow() + 1; row.forEach((x, j) => this.set(r, j + 1, x)); return this; }
-  clear() { this.v = []; return this; }
+  clear() { this.v = []; this.st = {}; this.merges = []; return this; }
   protect() { const p = protection(); this.protections.push(p); return p; }
   getProtections() { return this.protections; }
   getFilter() { return this.filtre; }
-  getConditionalFormatRules() { return []; }
+  getConditionalFormatRules() { return this.cf; }
 }
 ['setConditionalFormatRules', 'setColumnWidth', 'setColumnWidths', 'setRowHeight', 'setFrozenRows', 'setFrozenColumns', 'setHiddenGridlines',
   'hideColumns', 'clearNotes', 'insertRowsAfter', 'autoResizeColumns', 'setTabColor'].forEach(m => { Feuille.prototype[m] = function () { return this; }; });
+Object.assign(Feuille.prototype, {
+  setColumnWidth(c, w) { this.cw[c] = w; return this; },
+  setColumnWidths(c, n, w) { for (let i = 0; i < n; i++) this.cw[c + i] = w; return this; },
+  setRowHeight(r, h) { this.rh[r] = h; return this; },
+  setRowHeights(r, n, h) { for (let i = 0; i < n; i++) this.rh[r + i] = h; return this; },
+  setFrozenRows(n) { this.gel[0] = n; return this; },
+  setFrozenColumns(n) { this.gel[1] = n; return this; },
+  setTabColor(c) { this.tab = c; return this; },
+  setConditionalFormatRules(r) { this.cf = r || []; return this; },
+  hideColumns(c, n) { for (let i = 0; i < (n || 1); i++) this.cachees[c + i] = true; return this; },
+});
+const LARGEUR_BORD = { SOLID: 1, SOLID_MEDIUM: 2, SOLID_THICK: 3, DOTTED: 1, DASHED: 1 };
 
 function protection() {
   return chainable({ remove() {}, getEditors() { return []; }, canDomainEdit() { return false; } });
@@ -73,6 +89,29 @@ function plage(sh, r, c, nr, nc) {
     createFilter() { sh.filtre = { remove() { sh.filtre = null; } }; return sh.filtre; },
     setDataValidation(dv) { sh.validations[r + ':' + c] = dv; return px; },
   };
+  // Mise en forme mémorisée
+  const S = (i, j) => { const k = (r + i) + ':' + (c + j); return sh.st[k] || (sh.st[k] = {}); };
+  const chaque = f => { for (let i = 0; i < nr; i++) for (let j = 0; j < nc; j++) f(S(i, j), i, j); return px; };
+  const un = cle => x => chaque(s => { s[cle] = x; });
+  const plusieurs = cle => m => chaque((s, i, j) => { s[cle] = m[i][j]; });
+  Object.assign(o, {
+    setBackground: un('bg'), setBackgrounds: plusieurs('bg'), setFontColor: un('fc'), setFontColors: plusieurs('fc'),
+    setFontWeight: un('fw'), setFontWeights: plusieurs('fw'), setFontSize: un('fs'), setFontStyle: un('fi'), setFontFamily: un('ff'),
+    setHorizontalAlignment: un('ha'), setHorizontalAlignments: plusieurs('ha'), setVerticalAlignment: un('va'), setWrap: un('wr'), setNumberFormat: un('nf'),
+    setNote(t) { sh.notes[r + ':' + c] = t; return px; },
+    merge() { sh.merges.push([r, c, nr, nc]); return px; },
+    breakApart() { sh.merges = sh.merges.filter(m => m[0] + m[2] <= r || m[0] >= r + nr || m[1] + m[3] <= c || m[1] >= c + nc); return px; },
+    setBorder(haut, gauche, bas, droite, vert, horiz, couleur, style) {
+      const b = { c: couleur || '#000', w: LARGEUR_BORD[style] || 1 };
+      const pose = (s, cote, val) => { if (val === true) s[cote] = b; else if (val === false) delete s[cote]; };
+      return chaque((s, i, j) => {
+        if (i === 0) pose(s, 'bt', haut); else pose(s, 'bt', horiz);
+        if (i === nr - 1) pose(s, 'bb', bas); else pose(s, 'bb', horiz);
+        if (j === 0) pose(s, 'bl', gauche); else pose(s, 'bl', vert);
+        if (j === nc - 1) pose(s, 'br', droite); else pose(s, 'br', vert);
+      });
+    },
+  });
   const px = chainable(o);
   return px;
 }
@@ -105,14 +144,20 @@ function formatDate(date, tz, fmt) {
 function creerContexte(ss) {
   const props = {}, docProps = {};
   const mails = [];
-  const builder = () => chainable({ build() { return this; } });
+  const builder = () => {
+    const regle = { build() { return px; }, getRanges() { return regle.plages || []; } };
+    const enr = cle => function (x) { regle[cle] = x; return px; };
+    Object.assign(regle, { whenTextEqualTo: enr('texte'), setBackground: enr('bg'), setFontColor: enr('fc'), setBold: enr('gras'), setRanges: enr('plages') });
+    const px = chainable(regle);
+    return px;
+  };
   const ctx = {
     console, JSON, Math, Date: class extends Date { constructor(...a) { if (a.length) super(...a); else super(fakeNow().getTime()); } static now() { return fakeNow().getTime(); } },
     SpreadsheetApp: {
       getActive: () => ss, getActiveSpreadsheet: () => ss, openById: id => (ctx.__autres[id] || ss),
       getUi: () => chainable({ alert() { return 'OK'; }, prompt() { return { getSelectedButton: () => 'OK', getResponseText: () => '' }; }, ButtonSet: {}, Button: { OK: 'OK' }, createMenu() { return chainable({}); }, showModalDialog(h, t) { ctx.__dialogues.push(t); } }),
       newDataValidation: builder, newConditionalFormatRule: builder,
-      BorderStyle: {}, ProtectionType: { SHEET: 'SHEET', RANGE: 'RANGE' },
+      BorderStyle: { SOLID: 'SOLID', SOLID_MEDIUM: 'SOLID_MEDIUM', SOLID_THICK: 'SOLID_THICK', DOTTED: 'DOTTED', DASHED: 'DASHED' }, ProtectionType: { SHEET: 'SHEET', RANGE: 'RANGE' },
     },
     PropertiesService: {
       getScriptProperties: () => ({ getProperty: k => (k in props ? props[k] : null), setProperty: (k, v) => { props[k] = String(v); } }),

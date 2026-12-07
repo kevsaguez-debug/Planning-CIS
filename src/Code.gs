@@ -103,7 +103,7 @@ const ENTETE_REMP = ['Date', 'Garde', 'Créneau', 'Absent', 'Remplacé par', 'D�
 const COL_REMP = { date: 1, garde: 2, creneau: 3, absent: 4, remplacant: 5, debut: 6, fin: 7, commentaire: 8, verif: 9, par: 10 };
 const ENTETE_EFFECTIF = ['Garde', 'Grade', 'Nom', 'Permis', 'Fonction', 'Stagiaire'].concat(ORDRE_CASES).concat(['Remarque']);
 const ENTETE_GARDES = ['Garde', 'Active', 'Couleur', 'Chef de garde', 'Adjoint', 'Stagiaire par défaut',
-  'P1 le mardi', 'P1 le mercredi', 'P1 le jeudi', 'P1 du 1er lundi', 'P1 du 1er week-end', 'Notifications e-mail'];
+  'P1 le mardi', 'P1 le mercredi', 'P1 le jeudi', 'P1 du 1er lundi', 'P1 du 1er week-end', 'Notifications e-mail', 'Planning jusqu\'au'];
 const ENTETE_TRI = ['Garde', 'À partir du', 'Trinôme', 'Nom affiché', 'Membre 1 (chef d\'agrès)', 'Membre 2', 'Membre 3'];
 const ENTETE_MVT = ['Date d\'effet', 'Agent', 'Changement', 'Nouvelle valeur', 'Saisi par', 'Saisi le', 'Appliqué le'];
 const CHAMPS_MVT = { 'Garde': 1, 'Grade': 2, 'Permis': 4, 'Fonction': 5, 'Stagiaire': 6 };
@@ -376,6 +376,7 @@ function lireDonnees(ss) {
       chef: nettoyer(g[i][3]), adjoint: nettoyer(g[i][4]), stagiaireDefaut: nettoyer(g[i][5]),
       p1Fixe: { 2: t(g[i][6], 1), 3: t(g[i][7], 2), 4: t(g[i][8], 0) }, p1Lundi: t(g[i][9], 0), p1Weekend: t(g[i][10], 0),
       notifications: String(g[i][11] || '').split(/[\s,;]+/).filter(function (x) { return /@/.test(x); }),
+      jusquau: cleDate(g[i][12], tz) || '', // vide = toute l'année
     };
   }
   GARDES_IDS.forEach(function (id) {
@@ -516,7 +517,7 @@ function construirePlanning(d) {
  */
 function construirePlanningGarde(d, g) {
   const G = d.gardes[g];
-  const cal = d.calendrier.filter(function (x) { return x.garde === g; });
+  const cal = d.calendrier.filter(function (x) { return x.garde === g && (!G.jusquau || x.cle <= G.jusquau); });
   const dates = {};
   cal.forEach(function (x) { dates[x.cle] = x; });
   const annee = d.annee || Number(cal[0].cle.slice(0, 4));

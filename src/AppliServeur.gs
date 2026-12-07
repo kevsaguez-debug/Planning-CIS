@@ -614,6 +614,7 @@ function apiEnregistrerAgent(jeton, data) {
     const comps = fermeture(data.comps || {});
     const cases = ORDRE_CASES.map(function (c) { return !!comps[c]; });
     const avert = [];
+    let moisDepart = null; // jour de départ d'un trinôme : les mois suivants sont recalculés
     let nom, garDeJournal;
 
     if (data.nouveau) {
@@ -659,15 +660,12 @@ function apiEnregistrerAgent(jeton, data) {
           ecrireChampEffectif(ss, d, p, 'Garde', garde);
           modifs.push('Garde : ' + libGarde(p.garde) + ' → ' + libGarde(garde));
         }
-        // Encore dans un trinôme en cours ou à venir ?
+        // Il sort de ses trinômes à la date du changement
+        const kDepart = effet && effet > ctx.aujourdhui ? effet : ctx.aujourdhui;
+        retirerDesTrinomes_(ss, d, p.nom, kDepart, garde, ctx.nom).forEach(function (m) { avert.push(m); });
+        moisDepart = kDepart;
         GARDES_IDS.forEach(function (g) {
           if (g === garde) return;
-          (d.trinomes[g] || []).forEach(function (v) {
-            if (v.depuis < ctx.aujourdhui && trinomesAu(d, g, ctx.aujourdhui) !== v.liste) return;
-            v.liste.forEach(function (t) {
-              if (t.membres.map(cleNom).indexOf(cleNom(p.nom)) >= 0) avert.push(p.nom + ' est encore dans le ' + t.nom + ' de la garde ' + g + ' : pense à modifier les trinômes à partir de la date de son départ.');
-            });
-          });
           if (cleNom(d.gardes[g].stagiaireDefaut) === cleNom(p.nom)) avert.push(p.nom + ' est le stagiaire par défaut de la garde ' + g + ' : pense à le changer dans les réglages.');
         });
       }
@@ -677,7 +675,9 @@ function apiEnregistrerAgent(jeton, data) {
       if (!ctx.superAdmin) notifierAdmin_(ctx, '[Effectif] ' + p.nom + ' modifié par ' + nomCourt(ctx.nom), '<p>' + modifs.map(echapper_).join('<br>') + '</p>');
     }
     if (data.nouveau && !ctx.superAdmin) notifierAdmin_(ctx, '[Effectif] Nouvel agent : ' + nom, '<p>Ajouté par ' + echapper_(ctx.nom) + ' en ' + echapper_(libGarde(garde)) + '.</p>');
-    genererSansVerrou(ss, moisProches(d));
+    const mois = moisProches(d);
+    if (moisDepart) for (let m = moisDepart.slice(0, 7); m <= ajouterJours(moisDepart, 400).slice(0, 7); m = ajouterJours(m + '-01', 32).slice(0, 7)) if (mois.indexOf(m) < 0) mois.push(m);
+    genererSansVerrou(ss, mois);
     return { ok: true, nom: nom, message: data.nouveau ? nom + ' est ajouté à l\'effectif.' : 'Fiche enregistrée.', avertissements: avert };
   } finally {
     lock.releaseLock();

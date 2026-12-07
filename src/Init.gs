@@ -15,6 +15,11 @@ function initialiser() {
     [ONGLET.CAL, initCalendrier], [ONGLET.REMP, initRemplacements], [ONGLET.MVT, initMouvements], [ONGLET.HIST, initHistorique],
   ];
   etapes.forEach(function (e) { if (!ss.getSheetByName(e[0])) { e[1](ss); crees.push(e[0]); } });
+  // Départs déjà prévus (onglet Mouvements) : l'agent sort de son trinôme à la date de son départ
+  if (crees.indexOf(ONGLET.TRI) >= 0) {
+    const d0 = lireDonnees(ss);
+    INIT.mouvements.filter(function (m) { return m[2] === 'Garde'; }).forEach(function (m) { retirerDesTrinomes_(ss, d0, m[1], m[0], m[3], 'Initialisation'); });
+  }
   const ancienne = ss.getSheetByName(ONGLET.NOTICE);
   if (ancienne) ss.deleteSheet(ancienne);
   initNotice(ss);
@@ -36,12 +41,12 @@ function initialiser() {
 
 const INIT = {
   annee: 2027,
-  // [Garde, Actif, Chef, Adjoint, Stagiaire par défaut, P1 mar, mer, jeu, 1er lundi, 1er WE, notifications]
+  // [Garde, Actif, Chef, Adjoint, Stagiaire par défaut, P1 mar, mer, jeu, 1er lundi, 1er WE, notifications, planning jusqu'au]
   gardes: [
     ['1', true, 'SAGUEZ Kevin', 'BONNEFOY Benoît', 'GRANGER Noé', 'T2', 'T3', 'T1', 'T1', 'T1', 'kevsaguez@gmail.com'],
     ['2', true, 'RION Thierry', 'GIGANTE Eric', 'HOTTIN Noé', 'T2', 'T3', 'T1', 'T1', 'T1', 'ericgigante85@gmail.com, FabienBoyat@gmail.com, marydus16@gmail.com'],
     ['3', false, 'LAMIRAL Frédéric', 'GARAUDE Cyril', '', 'T2', 'T3', 'T1', 'T1', 'T1', ''],
-    ['4', false, 'BROYER Christophe', 'BROYER Emilien', '', 'T2', 'T3', 'T1', 'T1', 'T1', ''],
+    ['4', true, 'BROYER Christophe', 'BROYER Emilien', 'GRANGER Baptiste', 'T2', 'T3', 'T1', 'T1', 'T1', '', '2027-03-31'],
   ],
   // [Garde, À partir du, Trinôme, Nom affiché, Membre 1 (CA), Membre 2, Membre 3] — propositions à valider par les chefs
   trinomes: [
@@ -51,6 +56,9 @@ const INIT = {
     ['2', '2027-01-01', 'T1', 'Trinôme Thierry', 'RION Thierry', 'PAQUELIER Fabien', 'GONNARD-BOURGEOIS Victor'],
     ['2', '2027-01-01', 'T2', 'Trinôme Éric', 'GIGANTE Eric', 'DUSSOULIER Marylène', 'BONNET Charline'],
     ['2', '2027-01-01', 'T3', 'Trinôme Fabien', 'BOYAT Fabien', 'GUILLOT Marie', ''],
+    ['4', '2027-01-01', 'T1', 'Trinôme Christophe', 'BROYER Christophe', 'GUERNION Yohan', 'COLOTTE Lisa'],
+    ['4', '2027-01-01', 'T2', 'Trinôme Emilien', 'BROYER Emilien', 'SANJUAN Maxime', 'REISSIER Titian'],
+    ['4', '2027-01-01', 'T3', 'Trinôme Yann', 'LECKHEHAL Yann', 'DUROCHAT Guillaume', 'DAFFLON Manon'],
   ],
   // [Garde, Grade, Nom, Permis, Fonction, Stagiaire, cases (ORDRE_CASES : CA FPTSR, CA EPC, CA VSAV, CE, COD0, COD1, COD2, COD6), Remarque]
   // Tableau officiel « Équipe de garde » du 01/01/2027 + cases corrigées dans le fichier garde 2.
@@ -222,7 +230,7 @@ function initParametres(ss) {
 function initGardes(ss) {
   const sh = ss.insertSheet(ONGLET.GARDES);
   const v = [ENTETE_GARDES].concat(INIT.gardes.map(function (g) {
-    return [g[0], g[1], COULEURS_GARDE[g[0]], g[2], g[3], g[4], g[5], g[6], g[7], g[8], g[9], g[10]];
+    return [g[0], g[1], COULEURS_GARDE[g[0]], g[2], g[3], g[4], g[5], g[6], g[7], g[8], g[9], g[10], g[11] ? dateMidi(g[11]) : ''];
   }));
   sh.getRange(1, 1, v.length, ENTETE_GARDES.length).setValues(v);
   sh.getRange(2, 2, 4, 1).insertCheckboxes();
@@ -235,6 +243,9 @@ function initGardes(ss) {
   sh.setColumnWidths(7, 5, 90); sh.setColumnWidth(12, 420);
   sh.getRange(1, 2).setNote('Cochée : la garde a son planning et utilise l\'appli. Il faut aussi ses trinômes et ses dates dans Calendrier.');
   sh.getRange(1, 7).setNote('Rotation des P1 de la garde : T1, T2 ou T3 (voir onglet Trinômes).');
+  sh.getRange(2, 13, 4, 1).setNumberFormat('dd/MM/yyyy');
+  sh.setColumnWidth(13, 110);
+  sh.getRange(1, 13).setNote('Dernier jour planifié pour cette garde. Vide = toute l\'année. Prolonger plus tard : changer la date puis « Générer toute l\'année ».');
   sh.getRange(1, 12).setNote('E-mails qui reçoivent les absences déclarées sur cette garde, séparés par des virgules.');
 }
 
@@ -512,6 +523,42 @@ function ecrireChampEffectif(ss, d, p, champ, valeur) {
 
 // ======================= MOUVEMENTS PLANIFIÉS =====================
 
+/**
+ * Un agent quitte sa garde le jour k (changement de garde, départ…) : il est retiré des trinômes
+ * à partir de ce jour (nouvelle version datée des trinômes ; les mois d'avant ne changent pas).
+ * sauf = garde d'arrivée (non touchée). Renvoie les messages à afficher au chef.
+ */
+function retirerDesTrinomes_(ss, d, nom, k, sauf, par) {
+  const cn = cleNom(nom);
+  const sh = feuille(ss, ONGLET.TRI);
+  const msgs = [];
+  const fr = function (x) { return x.split('-').reverse().join('/'); };
+  GARDES_IDS.forEach(function (g) {
+    if (g === gardeDe(sauf)) return;
+    const vs = d.trinomes[g] || [];
+    const enVigueur = trinomesAu(d, g, k);
+    vs.filter(function (v) { return v.depuis > k || v.liste === enVigueur; }).forEach(function (v) {
+      const ou = v.liste.filter(function (t) { return t.membres.map(cleNom).indexOf(cn) >= 0; })[0];
+      if (!ou) return;
+      const depuis = v.depuis > k ? v.depuis : k;
+      const liste = v.liste.map(function (t) {
+        return { id: t.id, nom: t.nom, membres: t.membres.filter(function (n) { return cleNom(n) !== cn; }), ligne: depuis === v.depuis ? t.ligne : null };
+      });
+      liste.forEach(function (t, i) {
+        const ligne = [g, dateMidi(depuis), 'T' + (i + 1), t.nom, t.membres[0] || '', t.membres[1] || '', t.membres[2] || ''];
+        if (t.ligne) sh.getRange(t.ligne, 1, 1, ENTETE_TRI.length).setValues([ligne]);
+        else { sh.appendRow(ligne); t.ligne = sh.getLastRow(); }
+      });
+      if (depuis === v.depuis) v.liste = liste;
+      else { vs.push({ depuis: depuis, liste: liste }); vs.sort(function (a, b) { return a.depuis < b.depuis ? -1 : 1; }); }
+      const m = nom + ' retiré du ' + ou.nom + ' (garde ' + g + ') à partir du ' + fr(depuis) + ' : le trinôme est à compléter.';
+      journaliser(ss, par || '', g, nom, m);
+      msgs.push(m);
+    });
+  });
+  return msgs;
+}
+
 function appliquerMouvementsMenu() {
   const ss = SpreadsheetApp.getActive();
   const n = appliquerMouvementsDus(ss);
@@ -537,6 +584,7 @@ function appliquerMouvementsDus(ss) {
       const ancien = m.champ === 'Garde' ? p.garde : m.champ === 'Grade' ? p.grade : m.champ === 'Permis' ? p.permis : m.champ === 'Fonction' ? p.fonction : (p.stagiaire ? 'Oui' : 'Non');
       const valeur = m.champ === 'Stagiaire' ? /^(oui|x|vrai|true)$/i.test(m.valeur) : m.valeur;
       ecrireChampEffectif(ss, d, p, m.champ, valeur);
+      if (m.champ === 'Garde') retirerDesTrinomes_(ss, d, p.nom, m.cle, m.valeur, 'Mouvement planifié');
       if (m.champ === 'Permis' || m.champ === 'Fonction') {
         const nouv = {};
         Object.keys(p.comps).forEach(function (c) { nouv[c] = true; });
