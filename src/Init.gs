@@ -200,6 +200,7 @@ function initParametres(ss) {
     ['E-mail du super admin', 'kevsaguez@gmail.com', 'reçoit les modifications d\'effectif faites par les chefs. Plusieurs : séparer par des virgules'],
     ['Copie de toutes les notifications au super admin', 'Non', 'Oui = reçoit aussi les absences de toutes les gardes'],
     ['Adresse de l\'appli', '', 'à coller après le déploiement (se termine par /exec)'],
+    ['Tableurs de garde lisibles par lien', 'Oui', 'Oui = toute personne ayant le lien peut LIRE le tableur de sa garde (pas besoin de compte Google). Non = partage à faire à la main dans Drive'],
     ['Adresse de la page d\'accueil', 'https://kevsaguez-debug.github.io/Gestion_Garde/', 'page avec l\'icône : les liens personnels l\'utilisent'],
     ['', '', ''],
     ['OÙ RÉGLER QUOI', '', ''],
@@ -230,7 +231,7 @@ function initParametres(ss) {
 function initGardes(ss) {
   const sh = ss.insertSheet(ONGLET.GARDES);
   const v = [ENTETE_GARDES].concat(INIT.gardes.map(function (g) {
-    return [g[0], g[1], COULEURS_GARDE[g[0]], g[2], g[3], g[4], g[5], g[6], g[7], g[8], g[9], g[10], g[11] ? dateMidi(g[11]) : ''];
+    return [g[0], g[1], COULEURS_GARDE[g[0]], g[2], g[3], g[4], g[5], g[6], g[7], g[8], g[9], g[10], g[11] ? dateMidi(g[11]) : '', ''];
   }));
   sh.getRange(1, 1, v.length, ENTETE_GARDES.length).setValues(v);
   sh.getRange(2, 2, 4, 1).insertCheckboxes();
@@ -244,6 +245,8 @@ function initGardes(ss) {
   sh.getRange(1, 2).setNote('Cochée : la garde a son planning et utilise l\'appli. Il faut aussi ses trinômes et ses dates dans Calendrier.');
   sh.getRange(1, 7).setNote('Rotation des P1 de la garde : T1, T2 ou T3 (voir onglet Trinômes).');
   sh.getRange(2, 13, 4, 1).setNumberFormat('dd/MM/yyyy');
+  sh.setColumnWidth(14, 260);
+  sh.getRange(1, 14).setNote('Tableur en lecture seule de la garde (ses mois + compteurs). Créé par le menu « 📄 Créer / mettre à jour les tableurs par garde ». Effacer le lien = ne plus le mettre à jour.');
   sh.setColumnWidth(13, 110);
   sh.getRange(1, 13).setNote('Dernier jour planifié pour cette garde. Vide = toute l\'année. Prolonger plus tard : changer la date puis « Générer toute l\'année ».');
   sh.getRange(1, 12).setNote('E-mails qui reçoivent les absences déclarées sur cette garde, séparés par des virgules.');

@@ -165,7 +165,13 @@ function aUnRole_(ctx, garde, cle) {
 }
 function infosVisibles_(ctx) { return ctx.visibles.map(function (g) { return infoGarde_(ctx.d, g); }); }
 /** Lien vers le tableur (toutes les gardes) : réservé aux super admins. */
-function urlTableur_(ctx) { return ctx.superAdmin ? ctx.ss.getUrl() : ''; }
+/** Super admin : le tableur principal. Les autres : le tableur (lecture seule) de leur garde, s'il existe. */
+function urlTableur_(ctx) {
+  if (ctx.superAdmin) return ctx.ss.getUrl();
+  const g = ctx.d.gardes[ctx.gardeDefaut];
+  return g && g.fichier && ctx.visibles.indexOf(ctx.gardeDefaut) >= 0 ? 'https://docs.google.com/spreadsheets/d/' + g.fichier + '/edit' : '';
+}
+function libTableur_(ctx) { return ctx.superAdmin ? 'Ouvrir le tableur principal (super admin)' : '📄 Planning de l\'année de la garde (tableur)'; }
 
 /** Rôles tenus par « nom » sur un créneau (après remplacements). */
 function rolesDe_(c, nom) {
@@ -256,7 +262,7 @@ function apiAccueil(jeton) {
     gere: ctx.gere, gardeDefaut: ctx.gardeDefaut,
     actives: infosVisibles_(ctx),
     gardes: gardesDeclarables_(ctx, ctx.nom).slice(0, 6),
-    urlPlanning: urlTableur_(ctx), urlAgenda: urlAgenda_(ctx.d, jeton),
+    urlPlanning: urlTableur_(ctx), libTableur: libTableur_(ctx), urlAgenda: urlAgenda_(ctx.d, jeton),
     nbBesoins: peutRenforcer_(ctx.d, ctx.nom) ? besoinsRenfort_(ctx, ctx.nom).filter(function (b) { return ctx.gere.indexOf(b.garde) < 0; }).length : 0,
     nbAValider: renfortsAValider_(ctx, null).length,
   };
@@ -357,7 +363,7 @@ function apiPlanningMois(jeton, garde, mois) {
   });
   return { garde: garde, couleur: ctx.d.gardes[garde].couleur, mois: mois, libelle: MOIS[Number(mois.slice(5, 7)) - 1] + ' ' + mois.slice(0, 4),
     precedent: i > 0 ? lesMois[i - 1] : null, suivant: i < lesMois.length - 1 ? lesMois[i + 1] : null,
-    actives: infosVisibles_(ctx), jours: jours, urlPlanning: urlTableur_(ctx) };
+    actives: infosVisibles_(ctx), jours: jours, urlPlanning: urlTableur_(ctx), libTableur: libTableur_(ctx) };
 }
 
 /** Gardes que je peux déclarer (les miennes, ou toutes celles d'une garde que je gère en mode « pour quelqu'un »). */
@@ -544,7 +550,7 @@ function apiTableauBord(jeton, garde) {
     });
   }
   return { garde: garde, couleur: ctx.d.gardes[garde].couleur, gere: ctx.gere.filter(function (g) { return ctx.actives.indexOf(g) >= 0; }),
-    nonRemplaces: nonRemplaces, sousArmes: sousArmes, nbMois: nbMois, aTraiter: aTraiter.slice(0, 12), dernieres: dernieres, urlPlanning: urlTableur_(ctx),
+    nonRemplaces: nonRemplaces, sousArmes: sousArmes, nbMois: nbMois, aTraiter: aTraiter.slice(0, 12), dernieres: dernieres, urlPlanning: urlTableur_(ctx), libTableur: libTableur_(ctx),
     renforts: renfortsAValider_(ctx, garde) };
 }
 

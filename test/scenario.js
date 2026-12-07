@@ -351,4 +351,48 @@ test('renforts : je me propose, le chef valide, la garde passe à 9', () => {
   assert(!G.apiRenforts(LAMIRAL).miens.some(x => x.cle === mienne.cle && x.etat === 'valide'));
 });
 
+test('un tableur par garde : ses mois, ses remplacements, rien des autres', () => {
+  G.creerTableursGarde();
+  const gardesSh = ss.getSheetByName('Gardes');
+  const ids = Object.keys(G.__autres);
+  assert.strictEqual(ids.length, 3, 'gardes 1, 2 et 4 actives → 3 tableurs');
+  [1, 2, 4].forEach(n => assert(/TABLEUR-GARDE/.test(String(gardesSh.v.find(r => String(r[0]) === String(n))[13])), 'lien noté dans Gardes, garde ' + n));
+  assert.strictEqual(Object.values(G.__partages)[0], 'ANYONE_WITH_LINK:VIEW');
+  const t1 = G.__autres[ids[0]], t4 = G.__autres[ids[2]];
+  const noms = t1.getSheets().map(f => f.nom);
+  assert.strictEqual(noms[0], 'ℹ️ Lisez-moi');
+  ['Janvier 2027', 'Décembre 2027', 'Remplacements', 'Compteurs'].forEach(n => assert(noms.includes(n), n));
+  assert.strictEqual(noms.filter(n => / 2027$/.test(n)).length, 12, '12 mois');
+  assert.deepStrictEqual(t4.getSheets().map(f => f.nom).filter(n => / 2027$/.test(n)), ['Janvier 2027', 'Février 2027', 'Mars 2027'], 'garde 4 : 3 mois');
+  // le mois de la garde 1 ne contient que des créneaux G1
+  const jan = t1.getSheetByName('Janvier 2027');
+  const bandeau = jan.v[1].filter(x => x);
+  assert(bandeau.length > 10 && bandeau.every(x => x === 'GARDE 1'), 'uniquement la garde 1');
+  assert(ss.getSheetByName('Janvier 2027').v[1].includes('GARDE 2'), 'le tableur principal a toutes les gardes');
+  // remplacements : uniquement ceux de la garde
+  const d = G.lireDonnees(ss);
+  [['1', t1], ['4', t4]].forEach(([g, t]) => {
+    const r = t.getSheetByName('Remplacements');
+    const nb = d.remplacements.filter(x => x.garde === g && x.cle).length;
+    assert.strictEqual(r.getLastRow(), nb ? nb + 1 : 2, 'lignes de la garde ' + g);
+    assert(r.getFilter() || !nb, 'filtre');
+  });
+  assert(d.remplacements.some(x => x.garde === '2') && d.remplacements.some(x => x.garde === '1'), 'il y a bien des remplacements dans plusieurs gardes');
+  const jours1 = new Set(d.calendrier.filter(x => x.garde === '1').map(x => x.cle));
+  t1.getSheetByName('Remplacements').v.slice(1).forEach(r => assert(jours1.has(G.cleDate(r[0], 'Europe/Paris')), 'date de la garde 1 uniquement'));
+  // mise à jour automatique : un nouveau remplacement G1 apparaît dans le tableur G1 seulement
+  const avant1 = t1.getSheetByName('Remplacements').getLastRow(), avant2 = G.__autres[ids[1]].getSheetByName('Remplacements').getLastRow();
+  const gs = G.apiGardesADeclarer(KEV, true, '1');
+  G.apiDeclarer(KEV, { id: gs[gs.length - 1].id, absent: 'BOSSET Cyril', remplacant: '' });
+  assert.strictEqual(t1.getSheetByName('Remplacements').getLastRow(), avant1 + 1, 'G1 mis à jour');
+  assert.strictEqual(G.__autres[ids[1]].getSheetByName('Remplacements').getLastRow(), avant2, 'G2 inchangé');
+  // appli : un membre voit le lien du tableur de SA garde ; le super admin le tableur principal
+  assert(G.apiAccueil(BOSSET).urlPlanning.includes(ids[0]));
+  assert(G.apiAccueil(ERIC).urlPlanning.includes(ids[1]));
+  assert(G.apiAccueil(KEV).urlPlanning.includes('SS-TEST'));
+  // relancer le menu ne recrée rien
+  G.creerTableursGarde();
+  assert.strictEqual(Object.keys(G.__autres).length, 3);
+});
+
 console.log('\n' + ok + ' tests OK · ' + G.__mails.length + ' e-mails simulés');

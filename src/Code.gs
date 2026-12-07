@@ -104,7 +104,7 @@ const ENTETE_REMP = ['Date', 'Garde', 'Créneau', 'Absent', 'Remplacé par', 'D�
 const COL_REMP = { date: 1, garde: 2, creneau: 3, absent: 4, remplacant: 5, debut: 6, fin: 7, commentaire: 8, verif: 9, par: 10, validation: 11 };
 const ENTETE_EFFECTIF = ['Garde', 'Grade', 'Nom', 'Permis', 'Fonction', 'Stagiaire'].concat(ORDRE_CASES).concat(['Remarque']);
 const ENTETE_GARDES = ['Garde', 'Active', 'Couleur', 'Chef de garde', 'Adjoint', 'Stagiaire par défaut',
-  'P1 le mardi', 'P1 le mercredi', 'P1 le jeudi', 'P1 du 1er lundi', 'P1 du 1er week-end', 'Notifications e-mail', 'Planning jusqu\'au'];
+  'P1 le mardi', 'P1 le mercredi', 'P1 le jeudi', 'P1 du 1er lundi', 'P1 du 1er week-end', 'Notifications e-mail', 'Planning jusqu\'au', 'Tableur de la garde'];
 const ENTETE_TRI = ['Garde', 'À partir du', 'Trinôme', 'Nom affiché', 'Membre 1 (chef d\'agrès)', 'Membre 2', 'Membre 3'];
 const ENTETE_MVT = ['Date d\'effet', 'Agent', 'Changement', 'Nouvelle valeur', 'Saisi par', 'Saisi le', 'Appliqué le'];
 const CHAMPS_MVT = { 'Garde': 1, 'Grade': 2, 'Permis': 4, 'Fonction': 5, 'Stagiaire': 6 };
@@ -125,6 +125,7 @@ function onOpen() {
     .addSeparator()
     .addItem('☑️ Cocher les compétences d\'après Permis / Fonction', 'cocherDepuisCodes')
     .addItem('🔁 Appliquer les mouvements arrivés à échéance', 'appliquerMouvementsMenu')
+    .addItem('📄 Créer / mettre à jour les tableurs par garde', 'creerTableursGarde')
     .addItem('📱 Liens personnels de l\'appli', 'afficherLiens')
     .addItem('📱 Régénérer le lien d\'une personne', 'regenererLien')
     .addToUi();
@@ -338,6 +339,139 @@ function genererSansVerrou(ss, moisCibles) {
   ecrireStatutsRemplacements(ss, d);
   dessinerCompteurs(ss, planning, d);
   if (!moisCibles) ecrireLibellesDates(ss);
+  majTableursGarde_(ss, d, planning, moisCibles);
+}
+
+// ======================= TABLEURS PAR GARDE =======================
+//
+// Un tableur par garde, en lecture seule : ses mois de janvier à décembre + ses compteurs.
+// Créé par le menu, mis à jour à chaque recalcul. Le tableur principal (toutes les gardes) reste au super admin.
+
+function idFichier_(x) {
+  const t = String(x || '').trim();
+  const m = t.match(/\/d\/([A-Za-z0-9_-]{20,})/);
+  return m ? m[1] : (/^[A-Za-z0-9_-]{20,}$/.test(t) ? t : '');
+}
+
+/** Données « vues d'une seule garde » : les autres gardes sont considérées inactives. */
+function donneesGarde_(d, g) {
+  const gardes = {};
+  Object.keys(d.gardes).forEach(function (id) { gardes[id] = Object.assign({}, d.gardes[id], { active: id === g && d.gardes[id].active }); });
+  return Object.assign({}, d, { gardes: gardes });
+}
+
+function majTableursGarde_(ss, d, planning, moisCibles) {
+  const gardes = gardesActives(d).filter(function (g) { return d.gardes[g].fichier; });
+  if (!gardes.length) return;
+  const brut = feuille(ss, ONGLET.REMP).getDataRange().getValues();
+  gardes.forEach(function (g) {
+    try {
+      const ssG = SpreadsheetApp.openById(d.gardes[g].fichier);
+      dessinerRemplacementsGarde_(ssG, d, g, brut);
+      dessinerTableurGarde_(ssG, d, planning, g, moisCibles);
+    } catch (e) { console.error('Tableur de la garde ' + g + ' : ' + e); }
+  });
+}
+
+function dessinerTableurGarde_(ssG, d, planning, g, moisCibles) {
+  const annee = String(d.annee || planning.annee);
+  const plan = { creneaux: planning.creneaux.filter(function (c) { return c.garde === g && c.mois.slice(0, 4) === annee; }), annee: planning.annee };
+  const lesMois = [];
+  plan.creneaux.forEach(function (c) { if (lesMois.indexOf(c.mois) < 0) lesMois.push(c.mois); });
+  lesMois.sort();
+  const cibles = moisCibles ? lesMois.filter(function (m) { return moisCibles.indexOf(m) >= 0; }) : lesMois;
+  const dG = donneesGarde_(d, g);
+  cibles.forEach(function (m) { dessinerMois(ssG, plan, dG, m); });
+  dessinerCompteurs(ssG, plan, dG);
+  if (!moisCibles) {
+    // ordre : Lisez-moi, mois, Compteurs ; onglets de mois devenus vides supprimés
+    const noms = lesMois.map(function (m) { return MOIS[Number(m.slice(5, 7)) - 1] + ' ' + m.slice(0, 4); });
+    ssG.getSheets().forEach(function (sh) {
+      const n = sh.getName();
+      if (/^\S+ \d{4}$/.test(n) && MOIS.indexOf(n.split(' ')[0]) >= 0 && noms.indexOf(n) < 0 && ssG.getSheets().length > 1) ssG.deleteSheet(sh);
+    });
+    [LISEZ_MOI].concat(noms).concat([ONGLET.REMP, ONGLET.CPT]).forEach(function (n, i) {
+      const sh = ssG.getSheetByName(n);
+      if (sh) { ssG.setActiveSheet(sh); ssG.moveActiveSheet(i + 1); }
+    });
+    const mois = ssG.getSheetByName(noms.filter(function (n, i) { return lesMois[i] >= Utilities.formatDate(new Date(), d.tz, 'yyyy-MM'); })[0] || noms[0]);
+    if (mois) ssG.setActiveSheet(mois);
+  }
+}
+
+const LISEZ_MOI = 'ℹ️ Lisez-moi';
+
+/**
+ * Onglet « Remplacements » du tableur de la garde : uniquement ses lignes, triées par date,
+ * le passé grisé, avec un filtre. Lecture seule : on déclare dans l'appli.
+ */
+function dessinerRemplacementsGarde_(ssG, d, g, brut) {
+  let sh = ssG.getSheetByName(ONGLET.REMP);
+  if (!sh) sh = ssG.insertSheet(ONGLET.REMP, ssG.getSheets().length);
+  try { if (sh.getFilter()) sh.getFilter().remove(); } catch (e) { /* pas de filtre */ }
+  sh.clear();
+  const ent = ['Date', 'Créneau', 'Absent', 'Remplacé par', 'Horaires', 'Commentaire', 'Vérification', 'Déclaré par', 'Renfort'];
+  const auj = Utilities.formatDate(new Date(), d.tz, 'yyyy-MM-dd');
+  const lignes = d.remplacements.filter(function (r) { return r.garde === g && r.cle; })
+    .sort(function (a, b) { return a.cle < b.cle ? -1 : a.cle > b.cle ? 1 : a.ligne - b.ligne; });
+  const v = lignes.map(function (r) {
+    const x = brut[r.ligne - 1] || [];
+    const hor = r.de !== null && r.de !== undefined && r.a !== null && r.a !== undefined ? hh(r.de) + "–" + hh(r.a) : '';
+    return [dateMidi(r.cle), String(x[COL_REMP.creneau - 1] || ''), r.renfort ? '➕ Renfort' : String(x[COL_REMP.absent - 1] || ''),
+      r.remplacant || '', hor, String(x[COL_REMP.commentaire - 1] || ''), r.statut.join(' · '), r.par || '', r.renfort ? (r.validation || 'En attente') : ''];
+  });
+  sh.getRange(1, 1, 1, ent.length).setValues([ent]).setFontWeight('bold').setBackground(d.gardes[g].couleur).setFontColor('#ffffff')
+    .setHorizontalAlignment('center');
+  sh.setFrozenRows(1);
+  [100, 110, 190, 190, 95, 240, 300, 150, 95].forEach(function (w, i) { sh.setColumnWidth(i + 1, w); });
+  if (!v.length) { sh.getRange(2, 1).setValue('Aucun remplacement déclaré pour la garde ' + g + '.').setFontStyle('italic'); return; }
+  sh.getRange(2, 1, v.length, ent.length).setValues(v);
+  sh.getRange(2, 1, v.length, 1).setNumberFormat('ddd dd/MM/yyyy');
+  const fc = lignes.map(function (r) { return [r.cle < auj ? '#9aa0a6' : '#202124']; });
+  sh.getRange(2, 1, v.length, ent.length).setFontColors(fc.map(function (c) { return Array(ent.length).fill(c[0]); }));
+  sh.getRange(2, 7, v.length, 1).setBackgrounds(lignes.map(function (r) {
+    const t = r.statut.join(' '); return [/⛔/.test(t) ? COULEUR.ko : /⚠|⏳/.test(t) ? COULEUR.moyen : /✅|➕|🔄/.test(t) ? COULEUR.ok : null];
+  }));
+  sh.getRange(1, 1, v.length + 1, ent.length).createFilter();
+  sh.getRange(2, 6, v.length, 2).setWrap(true);
+  const proch = lignes.findIndex(function (r) { return r.cle >= auj; });
+  if (proch > 0) sh.getRange(proch + 2, 1, 1, ent.length).setBorder(true, null, null, null, null, null, '#1a73e8', SpreadsheetApp.BorderStyle.SOLID_MEDIUM);
+}
+
+/** Menu : crée les tableurs des gardes actives qui n'en ont pas, puis les remplit. */
+function creerTableursGarde() {
+  const ss = SpreadsheetApp.getActive();
+  if (!estProprietaire(ss)) return;
+  const d = lireDonnees(ss);
+  const sh = feuille(ss, ONGLET.GARDES);
+  const crees = [];
+  let dossier = null;
+  try { const it = DriveApp.getFileById(ss.getId()).getParents(); if (it.hasNext()) dossier = it.next(); } catch (e) { /* dossier racine */ }
+  gardesActives(d).forEach(function (g) {
+    if (d.gardes[g].fichier) return;
+    const ssG = SpreadsheetApp.create('Planning Garde ' + g + ' · ' + d.centre + ' ' + (d.annee || ''));
+    const f = DriveApp.getFileById(ssG.getId());
+    if (dossier) f.moveTo(dossier);
+    if (d.partageLien) f.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+    const lm = ssG.getSheets()[0].setName(LISEZ_MOI);
+    lm.getRange(1, 1, 5, 1).setValues([
+      ['Planning de la garde ' + g + ' · ' + d.centre],
+      ['Ce tableur est en lecture seule et se met à jour tout seul (remplacements, renforts, trinômes).'],
+      ['Une absence, un échange, un renfort : passe par l\'appli, avec ton lien personnel.'],
+      ['Un onglet par mois, de janvier à décembre, l\'onglet « Remplacements » (ceux de la garde uniquement, filtrables) et « Compteurs ».'],
+      ['Ne partage pas ce lien en dehors de la garde.'],
+    ]).setWrap(true).setFontSize(12);
+    lm.getRange(1, 1).setFontWeight('bold').setFontSize(15).setBackground(d.gardes[g].couleur).setFontColor('#ffffff');
+    lm.setColumnWidth(1, 620);
+    sh.getRange(d.gardes[g].ligne, 14).setValue(ssG.getUrl());
+    d.gardes[g].fichier = ssG.getId();
+    crees.push('Garde ' + g);
+  });
+  const planning = construirePlanning(d);
+  appliquerRemplacements(planning, d);
+  evaluerCouverture(planning, d);
+  majTableursGarde_(ss, d, planning, null);
+  ss.toast((crees.length ? 'Créés : ' + crees.join(', ') + '. ' : '') + 'Tableurs des gardes à jour ✔ (liens dans l\'onglet Gardes).', '🚒 Planning', 10);
 }
 
 /** Mois du jour et suivant (mise à jour rapide après une modification depuis l'appli). */
@@ -366,6 +500,7 @@ function lireDonnees(ss) {
   d.copieSuperAdmin = /^(oui|true|vrai|x)$/i.test(val('Copie de toutes les notifications au super admin'));
   d.urlAppli = val('Adresse de l\'appli');
   d.urlAccueil = val('Adresse de la page d\'accueil');
+  d.partageLien = !/^(non|false|faux)$/i.test(val('Tableurs de garde lisibles par lien'));
 
   // Gardes
   d.gardes = {};
@@ -381,6 +516,7 @@ function lireDonnees(ss) {
       p1Fixe: { 2: t(g[i][6], 1), 3: t(g[i][7], 2), 4: t(g[i][8], 0) }, p1Lundi: t(g[i][9], 0), p1Weekend: t(g[i][10], 0),
       notifications: String(g[i][11] || '').split(/[\s,;]+/).filter(function (x) { return /@/.test(x); }),
       jusquau: cleDate(g[i][12], tz) || '', // vide = toute l'année
+      fichier: idFichier_(g[i][13]), // tableur de la garde (lecture seule), créé par le menu
     };
   }
   GARDES_IDS.forEach(function (id) {
@@ -1072,6 +1208,8 @@ function ecrireStatutsRemplacements(ss, d) {
     bg[r.ligne - 2][0] = /⛔/.test(txt) ? COULEUR.ko : /⚠|⏳/.test(txt) ? COULEUR.moyen : /✅|➕|🔄/.test(txt) ? COULEUR.ok : null;
   });
   sh.getRange(2, COL_REMP.verif, last - 1, 1).setValues(out).setBackgrounds(bg);
+  // filtre (par garde, par date…) ; dans les tableurs de garde, chacun ne voit que les siens
+  try { if (!sh.getFilter()) sh.getRange(1, 1, Math.max(last, 2), ENTETE_REMP.length).createFilter(); } catch (e) { /* déjà filtré autrement */ }
 }
 
 // ----------------------- Compteurs --------------------------------
@@ -1089,6 +1227,7 @@ function dessinerCompteurs(ss, planning, d) {
   const st = function (n) { const k = cleNom(n); return stats[k] = stats[k] || { nom: n, prevu: 0, fait: 0, remplace: 0, remplacant: 0, nb: 0, poste: 0 }; };
   planning.creneaux.forEach(function (c) {
     c.positions.forEach(function (p) {
+      if (p.renfort) { p.segments.forEach(function (s) { const h = s.f - s.d; st(s.nom).fait += h; st(s.nom).remplacant += h; st(s.nom).nb++; }); return; }
       st(p.titulaire).prevu += c.fin - c.debut;
       p.segments.forEach(function (s) {
         const h = s.f - s.d;

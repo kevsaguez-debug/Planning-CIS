@@ -22,6 +22,14 @@ G.apiDeclarer('boyat', { id: gs[0].id, remplacant: 'LAMIRAL Frédéric' });
 const g1 = G.apiGardesADeclarer('kev', true, '1');
 G.apiDeclarer('kev', { id: g1[1].id, absent: 'BOSSET Cyril', remplacant: '' });
 
+// GARDE=1 node test/apercu.js … → aperçu du tableur de la garde 1 (au lieu du tableur principal)
+let cible = ss;
+if (process.env.GARDE) {
+  G.creerTableursGarde();
+  const id = G.idFichier_(ss.getSheetByName('Gardes').v.find(r => String(r[0]) === process.env.GARDE)[13]);
+  cible = G.__autres[id];
+}
+
 const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const lettre = n => { let s = ''; while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; };
 const deux = n => String(n).padStart(2, '0');
@@ -88,7 +96,7 @@ function rendreFeuille(sh) {
   return h + '</table>';
 }
 
-const feuilles = ss.getSheets();
+const feuilles = cible.getSheets();
 const html = `<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Aperçu du classeur</title><style>
 :root{--fond:#f8f9fa;--grille:#e2e3e3;--ent:#f1f3f4;--texte:#202124}
@@ -111,13 +119,13 @@ nav{display:flex;gap:2px;overflow-x:auto;background:var(--ent);border-top:1px so
 nav button{border:0;background:none;padding:8px 14px;font:13px Arial;color:#3c4043;cursor:pointer;white-space:nowrap;border-bottom:3px solid transparent}
 nav button.active{background:#fff;color:#1a73e8;font-weight:700}
 </style></head><body>
-<header><b>Planning CIS Pont-de-Veyle</b><small>Aperçu généré depuis le code · état au 06/01/2027 avec un remplacement et une absence d'exemple · survoler un coin orange pour lire la note</small></header>
+<header><b>${process.env.GARDE ? 'Planning Garde ' + process.env.GARDE + ' (tableur de la garde, lecture seule)' : 'Planning CIS Pont-de-Veyle'}</b><small>Aperçu généré depuis le code · état au 06/01/2027 avec un remplacement et une absence d'exemple · survoler un coin orange pour lire la note</small></header>
 <div class="zone">${feuilles.map((sh, i) => '<div class="feuille' + (i ? '' : ' active') + '" id="f' + i + '">' + rendreFeuille(sh) + '</div>').join('')}</div>
 <nav>${feuilles.map((sh, i) => '<button' + (i ? '' : ' class="active"') + ' style="' + (sh.tab ? 'border-bottom-color:' + sh.tab : '') + '" onclick="voir(' + i + ',this)">' + esc(sh.nom) + '</button>').join('')}</nav>
 <script>function voir(i,b){document.querySelectorAll('.feuille').forEach(function(f){f.classList.remove('active')});document.getElementById('f'+i).classList.add('active');document.querySelectorAll('nav button').forEach(function(x){x.classList.remove('active')});b.classList.add('active');document.querySelector('.zone').scrollTo(0,0);}
 var q=location.hash.slice(1);if(q){var bs=document.querySelectorAll('nav button');bs.forEach(function(b,i){if(b.textContent===decodeURIComponent(q))voir(i,b);});}</script>
 </body></html>`;
-const fichier = path.join(sortie, 'apercu-classeur.html');
+const fichier = path.join(sortie, process.env.GARDE ? 'apercu-tableur-garde-' + process.env.GARDE + '.html' : 'apercu-classeur.html');
 fs.writeFileSync(fichier, html);
 console.log(fichier, feuilles.map(f => f.nom).join(' | '));
 

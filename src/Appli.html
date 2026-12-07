@@ -178,7 +178,7 @@
         (gere ? '<div class="grille2"><button class="btn btn-noir" onclick="tableau(null)">Tableau de bord' + (a.nbAValider ? '<span class="pastille-n">' + a.nbAValider + '</span>' : '') + '</button>' +
           '<button class="btn btn-noir" onclick="equipe(null)">Mon équipe</button></div>' : '') +
         (a.urlAgenda ? '<button class="btn btn-blanc" onclick="agenda()">📅 Mes gardes dans mon agenda</button>' : '') +
-        (a.urlPlanning ? '<a class="lien" href="' + esc(a.urlPlanning) + '">Ouvrir le tableur (super admin)</a>' : '') + '</div>';
+        (a.urlPlanning ? '<a class="lien" href="' + esc(a.urlPlanning) + '" target="_blank">' + esc(a.libTableur || 'Ouvrir le tableur') + '</a>' : '') + '</div>';
       app.innerHTML = h;
     });
   }
@@ -390,7 +390,7 @@
         '<button class="btn btn-noir" onclick="equipe(' + js(t.garde) + ')">Mon équipe</button>' +
         '<div class="grille2"><button class="btn btn-blanc" onclick="planningMois(' + js(t.garde) + ',null)">Planning du mois</button>' +
         '<button class="btn btn-blanc" onclick="renforts()">➕ Renforts</button></div>' +
-        (t.urlPlanning ? '<a class="lien" href="' + esc(t.urlPlanning) + '">Ouvrir le tableur (super admin)</a>' : '') + '</div>';
+        (t.urlPlanning ? '<a class="lien" href="' + esc(t.urlPlanning) + '" target="_blank">' + esc(t.libTableur || 'Ouvrir le tableur') + '</a>' : '') + '</div>';
       app.innerHTML = h;
     });
   }

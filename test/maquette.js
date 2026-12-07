@@ -124,7 +124,7 @@ class Classeur {
   deleteSheet(f) { this.feuilles.splice(this.feuilles.indexOf(f), 1); }
   getSpreadsheetTimeZone() { return 'Europe/Paris'; }
   getId() { return this.id; }
-  getUrl() { return 'https://docs.google.com/spreadsheets/d/SS-TEST/edit'; }
+  getUrl() { return 'https://docs.google.com/spreadsheets/d/' + this.id + '/edit'; }
   getOwner() { return { getEmail: () => 'proprio@example.com' }; }
   toast(m) { this.toasts.push(m); }
   getRange(a1) { const m = a1.match(/^'?(.+?)'?!(.+)$/); return this.getSheetByName(m[1]).getRange(m[2]); }
@@ -155,6 +155,7 @@ function creerContexte(ss) {
     console, JSON, Math, Date: class extends Date { constructor(...a) { if (a.length) super(...a); else super(fakeNow().getTime()); } static now() { return fakeNow().getTime(); } },
     SpreadsheetApp: {
       getActive: () => ss, getActiveSpreadsheet: () => ss, openById: id => (ctx.__autres[id] || ss),
+      create: nom => { const c = new Classeur(); c.nom = nom; c.id = 'TABLEUR-GARDE-' + String(Object.keys(ctx.__autres).length + 1).padStart(10, '0'); c.insertSheet('Feuille 1'); ctx.__autres[c.id] = c; return c; },
       getUi: () => chainable({ alert() { return 'OK'; }, prompt() { return { getSelectedButton: () => 'OK', getResponseText: () => '' }; }, ButtonSet: {}, Button: { OK: 'OK' }, createMenu() { return chainable({}); }, showModalDialog(h, t) { ctx.__dialogues.push(t); } }),
       newDataValidation: builder, newConditionalFormatRule: builder,
       BorderStyle: { SOLID: 'SOLID', SOLID_MEDIUM: 'SOLID_MEDIUM', SOLID_THICK: 'SOLID_THICK', DOTTED: 'DOTTED', DASHED: 'DASHED' }, ProtectionType: { SHEET: 'SHEET', RANGE: 'RANGE' },
@@ -166,6 +167,10 @@ function creerContexte(ss) {
     LockService: { getDocumentLock: () => ({ tryLock: () => true, releaseLock() {} }) },
     Session: { getEffectiveUser: () => ({ getEmail: () => 'proprio@example.com' }) },
     MailApp: { sendEmail: m => mails.push(m) },
+    DriveApp: {
+      getFileById: id => ({ getParents: () => ({ hasNext: () => false }), moveTo() {}, setSharing(a, p) { ctx.__partages[id] = a + ':' + p; } }),
+      Access: { ANYONE_WITH_LINK: 'ANYONE_WITH_LINK' }, Permission: { VIEW: 'VIEW' },
+    },
     ScriptApp: { getProjectTriggers: () => [], deleteTrigger() {}, newTrigger: () => chainable({}), getService: () => ({ getUrl: () => 'https://script.google.com/macros/s/TEST/exec' }) },
     Utilities: {
       formatDate, getUuid: () => require('crypto').randomUUID(),
@@ -176,7 +181,7 @@ function creerContexte(ss) {
       XFrameOptionsMode: { ALLOWALL: 1 },
     },
     ContentService: { createTextOutput: t => chainable({ texte: t }), MimeType: { ICAL: 'ical' } },
-    __mails: mails, __props: props, __dialogues: [], __autres: {},
+    __mails: mails, __props: props, __dialogues: [], __autres: {}, __partages: {},
   };
   vm.createContext(ctx);
   ['Code.gs', 'Init.gs', 'AppliServeur.gs'].forEach(f => {
