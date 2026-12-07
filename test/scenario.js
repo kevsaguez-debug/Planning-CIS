@@ -28,7 +28,9 @@ test('lecture des données', () => {
   d = G.lireDonnees(ss);
   assert.strictEqual(Object.keys(d.personnes).length, 59);
   eqJ(G.gardesActives(d), ['1', '2']);
-  assert.strictEqual(d.gardes['2'].chef, 'GIGANTE Eric');
+  assert.strictEqual(d.gardes['2'].chef, 'RION Thierry');
+  assert.strictEqual(d.gardes['2'].adjoint, 'GIGANTE Eric');
+  eqJ(['3', '4'].map(g => d.gardes[g].chef + ' / ' + d.gardes[g].adjoint), ['LAMIRAL Frédéric / GARAUDE Cyril', 'BROYER Christophe / BROYER Emilien']);
   assert(d.personnes[G.cleNom('SAGUEZ Kevin')].comps['CA FPTSR']);
   assert(d.personnes[G.cleNom('BOSSET Cyril')].comps['COD0'], 'fermeture COD1 → COD0');
   assert.strictEqual(d.calendrier.filter(x => x.garde === '1').length, 86);
@@ -90,9 +92,11 @@ test('accueil et rôles', () => {
   const b = G.apiAccueil(BEN);
   assert.strictEqual(b.role, 'adjoint'); eqJ(b.gere, ['1']);
   const e = G.apiAccueil(ERIC);
-  assert.strictEqual(e.role, 'chef'); eqJ(e.gere, ['2']);
+  assert.strictEqual(e.role, 'adjoint'); eqJ(e.gere, ['2']);
   const l = G.apiAccueil(LAMIRAL);
-  assert.strictEqual(l.role, 'membre'); assert.strictEqual(l.gardes.length, 0);
+  assert.strictEqual(l.role, 'chef'); eqJ(l.gere, ['3']); assert.strictEqual(l.gardes.length, 0); // garde 3 pas encore active : il peut préparer son équipe
+  assert(G.apiEquipe(LAMIRAL, '3').agents.length > 5);
+  G.apiTableauBord(LAMIRAL, '3');
   assert.throws(() => G.apiAccueil('inconnu'), /Lien inconnu/);
 });
 
@@ -124,7 +128,7 @@ test('déclaration d\'absence et échange', () => {
   assert.strictEqual(decl.length, 2);
   G.apiAnnuler(BOYAT, decl[1].ligne, decl[1].cle, decl[1].absent);
   assert.strictEqual(G.apiMesDeclarations(BOYAT).length, 1);
-  // Éric (chef garde 2) voit la déclaration, Kevin (super admin) aussi, Benoît non
+  // Éric (adjoint garde 2) voit la déclaration, Kevin (super admin) aussi, Benoît non
   assert.strictEqual(G.apiMesDeclarations(ERIC).length, 1);
   assert.strictEqual(G.apiMesDeclarations(BEN).length, 0);
 });
@@ -134,7 +138,7 @@ test('tableau de bord et droits', () => {
   assert.strictEqual(t.garde, '2');
   assert(t.sousArmes > 0, 'garde 2 : trinôme de 2 → FPTSR incomplet signalé');
   assert.throws(() => G.apiEquipe(BOYAT, '2'), /Réservé/);
-  assert.strictEqual(G.apiEquipe(ERIC, '1').garde, '2', 'un chef est ramené à sa garde');
+  assert.strictEqual(G.apiEquipe(ERIC, '1').garde, '2', 'un adjoint est ramené à sa garde');
   assert.throws(() => G.apiAgent(ERIC, 'SAGUEZ Kevin'), /pas dans une garde/);
 });
 
@@ -214,8 +218,13 @@ test('réglages : stagiaire, e-mails, super admin', () => {
   assert.strictEqual(dd.gardes['1'].stagiaireDefaut, 'MARTIN Jean-Paul');
   eqJ(dd.gardes['1'].notifications, ['a@b.fr', 'c@d.fr']);
   assert.strictEqual(dd.gardes['1'].chef, 'SAGUEZ Kevin', 'un adjoint ne change pas le chef');
-  r = G.apiEnregistrerReglages(KEV, '2', { stagiaireDefaut: 'HOTTIN Noé', notifications: dd.gardes['2'].notifications.join(','), p1: {}, chef: 'GIGANTE Eric', adjoint: 'RION Thierry', active: true });
-  assert.strictEqual(G.lireDonnees(ss).gardes['2'].adjoint, 'RION Thierry');
+  r = G.apiEnregistrerReglages(KEV, '2', { stagiaireDefaut: 'HOTTIN Noé', notifications: dd.gardes['2'].notifications.join(','), p1: {}, chef: 'RION Thierry', adjoint: 'BOYAT Fabien', active: true });
+  assert.strictEqual(G.lireDonnees(ss).gardes['2'].adjoint, 'BOYAT Fabien');
+  let eq2 = G.apiEquipe(KEV, '2').agents;
+  eqJ(eq2.slice(0, 2).map(a => a.nom + ' ' + a.cadre), ['RION Thierry Chef de garde', 'BOYAT Fabien Adjoint'], 'chef puis adjoint en tête');
+  G.apiEnregistrerReglages(KEV, '2', { stagiaireDefaut: 'HOTTIN Noé', notifications: dd.gardes['2'].notifications.join(','), p1: {}, chef: 'RION Thierry', adjoint: 'GIGANTE Eric', active: true });
+  eq2 = G.apiEquipe(KEV, '2').agents;
+  eqJ(eq2.slice(0, 2).map(a => a.nom), ['RION Thierry', 'GIGANTE Eric']);
 });
 
 test('agenda iCal multi-gardes', () => {

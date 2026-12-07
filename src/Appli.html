@@ -407,7 +407,8 @@
     groupes.forEach(function (gr) {
       if (!gr[1].length) return;
       h += '<div class="etiquette">' + gr[0] + ' · ' + gr[1].length + '</div><div class="choix">' + gr[1].map(function (a) {
-        return '<button onclick="fiche(' + js(a.nom) + ')"><span class="titre"><b>' + esc(a.nom) + '</b><small>' +
+        return '<button onclick="fiche(' + js(a.nom) + ')"' + (a.cadre ? ' style="background:#ececec"' : '') + '><span class="titre"><b>' + esc(a.nom) +
+          (a.cadre ? ' <span class="tag">' + esc(a.cadre) + '</span>' : '') + '</b><small>' +
           esc([a.grade, a.fonction, a.permis].filter(Boolean).join(' · ')) + '</small><small style="color:#137333">' + esc(a.resume) + '</small>' +
           (a.remarque ? '<small style="color:#8a5300">' + esc(a.remarque) + '</small>' : '') + '</span>' +
           (q.garde === 'HG' ? '<span class="tag">' + esc(a.garde) + '</span>' : '') + ICONE.suivant + '</button>';

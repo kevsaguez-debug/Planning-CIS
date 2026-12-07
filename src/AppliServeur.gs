@@ -501,7 +501,8 @@ function agentsDe_(d, garde) {
     .sort(function (a, b) { return a.ligne - b.ligne; })
     .map(function (p) {
       return { nom: p.nom, garde: p.garde, grade: p.grade, fonction: p.fonction, permis: p.permis, stagiaire: p.stagiaire,
-        isp: /^ISP/i.test(p.grade), resume: resumeComps_(p), remarque: p.remarque };
+        isp: /^ISP/i.test(p.grade), resume: resumeComps_(p), remarque: p.remarque,
+        cadre: d.gardes[p.garde] ? (d.gardes[p.garde].chef === p.nom ? 'Chef de garde' : d.gardes[p.garde].adjoint === p.nom ? 'Adjoint' : '') : '' };
     });
 }
 
@@ -780,6 +781,7 @@ function apiEnregistrerReglages(jeton, garde, data) {
     if (data.active !== undefined && !!data.active !== !!G.active) { sh.getRange(G.ligne, 2).setValue(!!data.active); modifs.push(data.active ? 'Garde activée' : 'Garde désactivée'); }
   }
   if (!modifs.length) return { ok: true, message: 'Aucune modification.' };
+  if (modifs.some(function (m) { return /^(Chef|Adjoint)/.test(m); })) trierEffectif(ctx.ss);
   modifs.forEach(function (m) { journaliser(ctx.ss, ctx.nom, garde, '', m); });
   if (!ctx.superAdmin) notifierAdmin_(ctx, '[Garde ' + garde + '] Réglages modifiés', '<p>' + modifs.map(echapper_).join('<br>') + '</p><p>Par ' + echapper_(ctx.nom) + '</p>');
   generer(ctx.ss, null);

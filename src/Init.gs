@@ -39,9 +39,9 @@ const INIT = {
   // [Garde, Actif, Chef, Adjoint, Stagiaire par défaut, P1 mar, mer, jeu, 1er lundi, 1er WE, notifications]
   gardes: [
     ['1', true, 'SAGUEZ Kevin', 'BONNEFOY Benoît', 'GRANGER Noé', 'T2', 'T3', 'T1', 'T1', 'T1', 'kevsaguez@gmail.com'],
-    ['2', true, 'GIGANTE Eric', '', 'HOTTIN Noé', 'T2', 'T3', 'T1', 'T1', 'T1', 'ericgigante85@gmail.com, FabienBoyat@gmail.com, marydus16@gmail.com'],
-    ['3', false, '', '', '', 'T2', 'T3', 'T1', 'T1', 'T1', ''],
-    ['4', false, '', '', '', 'T2', 'T3', 'T1', 'T1', 'T1', ''],
+    ['2', true, 'RION Thierry', 'GIGANTE Eric', 'HOTTIN Noé', 'T2', 'T3', 'T1', 'T1', 'T1', 'ericgigante85@gmail.com, FabienBoyat@gmail.com, marydus16@gmail.com'],
+    ['3', false, 'LAMIRAL Frédéric', 'GARAUDE Cyril', '', 'T2', 'T3', 'T1', 'T1', 'T1', ''],
+    ['4', false, 'BROYER Christophe', 'BROYER Emilien', '', 'T2', 'T3', 'T1', 'T1', 'T1', ''],
   ],
   // [Garde, À partir du, Trinôme, Nom affiché, Membre 1 (CA), Membre 2, Membre 3] — propositions à valider par les chefs
   trinomes: [
@@ -299,6 +299,16 @@ function formaterEffectif(ss) {
 }
 
 /** Trie l'effectif : garde 1 → 4 puis hors garde ; chefs d'agrès d'abord ; stagiaires et ISP à la fin de leur garde. */
+/** {cleNom: 0 = chef, 1 = adjoint} d'après l'onglet Gardes (ou les valeurs de départ s'il n'existe pas encore). */
+function chefsAdjoints_(ss) {
+  const sh = ss.getSheetByName(ONGLET.GARDES);
+  const lignes = sh && sh.getLastRow() > 1 ? sh.getRange(2, 1, sh.getLastRow() - 1, 5).getValues().map(function (r) { return [r[3], r[4]]; })
+    : INIT.gardes.map(function (g) { return [g[2], g[3]]; });
+  const out = {};
+  lignes.forEach(function (l) { if (nettoyer(l[1])) out[cleNom(l[1])] = 1; if (nettoyer(l[0])) out[cleNom(l[0])] = 0; });
+  return out;
+}
+
 function trierEffectif(ss) {
   const sh = feuille(ss, ONGLET.EFFECTIF);
   const last = sh.getLastRow();
@@ -307,7 +317,10 @@ function trierEffectif(ss) {
   const v = sh.getRange(2, 1, last - 1, nc).getValues().filter(function (r) { return nettoyer(r[2]); });
   const ordreG = GARDES_IDS.concat(STATUTS_HORS_GARDE);
   const rangG = function (g) { const i = ordreG.indexOf(gardeDe(g) || nettoyer(g)); return i < 0 ? 99 : i; };
+  const cadres = chefsAdjoints_(ss);
   const rangF = function (r) {
+    const c = cadres[cleNom(r[2])];
+    if (c !== undefined && gardeDe(r[0])) return -2 + c; // chef puis adjoint en tête de la garde
     if (r[5] === true) return 90;
     if (/^ISP/i.test(r[1])) return 95;
     const i = LISTE_FONCTIONS.indexOf(nettoyer(r[4]).toUpperCase().replace(/\s+/g, ' '));
