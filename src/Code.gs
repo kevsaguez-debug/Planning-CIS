@@ -237,6 +237,11 @@ function surModification(e) {
       if (g) PropertiesService.getScriptProperties().setProperty('AST1_OK_' + g, 'tableur · ' + Utilities.formatDate(new Date(), ss.getSpreadsheetTimeZone(), 'dd/MM/yyyy'));
     });
   }
+  // Case « Recalculer tout maintenant » (utile sur iPhone, où le menu n'existe pas) : on la décoche et on recalcule.
+  if (nom === ONGLET.PARAM && e.range.getNumRows() === 1 && String(sh.getRange(e.range.getRow(), 1).getValue()).trim() === CASE_RECALCUL) {
+    sh.getRange(e.range.getRow(), 2).setValue(false);
+    ss.toast('Recalcul de toute l\'année en cours (1 à 2 minutes)…', '🚒 Planning', 10);
+  }
   // Paramètres, Gardes, Trinômes, Effectif, Calendrier modifiés à la main : tout est recalculé.
   if ([ONGLET.PARAM, ONGLET.GARDES, ONGLET.TRI, ONGLET.EFFECTIF, ONGLET.CAL].indexOf(nom) >= 0) generer(ss, null);
 }
@@ -388,6 +393,24 @@ function repriseRecalcul() {
   if (PropertiesService.getScriptProperties().getProperty(PROP_ATTENTE)) generer(ss, null);
 }
 
+const CASE_RECALCUL = '🔄 Recalculer tout maintenant';
+
+/** Ajoute (une fois) la case à cocher de recalcul en bas de Paramètres, et y note l'heure du dernier recalcul. */
+function caseRecalcul_(ss, tz) {
+  const sh = ss.getSheetByName(ONGLET.PARAM);
+  if (!sh) return;
+  const a = sh.getRange(1, 1, Math.max(sh.getLastRow(), 1), 1).getValues();
+  let l = 0;
+  a.forEach(function (r, i) { if (String(r[0]).trim() === CASE_RECALCUL) l = i + 1; });
+  if (!l) {
+    l = sh.getLastRow() + 2;
+    sh.getRange(l, 1).setValue(CASE_RECALCUL).setFontWeight('bold').setBackground('#fff4d1');
+    sh.getRange(l, 2).insertCheckboxes().setValue(false);
+  }
+  sh.getRange(l, 3).setValue('Coche la case : toute l\'année est recalculée (1 à 2 min), puis elle se décoche. Dernier recalcul : ' +
+    Utilities.formatDate(new Date(), tz, 'dd/MM/yyyy à HH:mm'));
+}
+
 function genererSansVerrou(ss, moisCibles) {
   if (!moisCibles) PropertiesService.getScriptProperties().setProperty('DERNIER_RECALCUL', String(Date.now()));
   const d = lireDonnees(ss);
@@ -401,7 +424,7 @@ function genererSansVerrou(ss, moisCibles) {
   cibles.forEach(function (m) { dessinerMois(ss, planning, d, m); });
   ecrireStatutsRemplacements(ss, d);
   dessinerCompteurs(ss, planning, d);
-  if (!moisCibles) ecrireLibellesDates(ss);
+  if (!moisCibles) { ecrireLibellesDates(ss); try { caseRecalcul_(ss, d.tz); } catch (e) { /* jamais bloquant */ } }
   majTableursGarde_(ss, d, planning, moisCibles);
 }
 

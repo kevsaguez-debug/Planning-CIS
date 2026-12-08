@@ -393,6 +393,18 @@ test('recalcul : une modification faite pendant un recalcul n\'est jamais perdue
   G.__occupe = true; G.generer(ss, ['2027-02']); G.generer(ss, ['2027-05', '2027-02']); G.__occupe = false;
   assert.deepStrictEqual(JSON.parse(G.__props.RECALCUL_EN_ATTENTE), ['2027-02', '2027-05']);
   G.repriseRecalcul();
+  // case à cocher dans Paramètres (iPhone)
+  G.genererTout();
+  const par = ss.getSheetByName('Paramètres');
+  const l = par.v.findIndex(r => r[0] === '🔄 Recalculer tout maintenant') + 1;
+  assert(l > 0, 'case créée');
+  assert.strictEqual(par.v.filter(r => r[0] === '🔄 Recalculer tout maintenant').length, 1, 'une seule fois');
+  par.getRange(l, 2).setValue(true);
+  delete G.__props.DERNIER_RECALCUL;
+  G.surModification({ range: par.getRange(l, 2) });
+  assert.strictEqual(par.v[l - 1][1], false, 'décochée');
+  assert(G.__props.DERNIER_RECALCUL, 'recalcul complet fait');
+  assert(/Dernier recalcul/.test(par.v[l - 1][2]));
   // bouton de l'appli
   const r = G.apiRecalculer(ERIC);
   assert(/\d\d\/\d\d\/\d{4} à \d\d:\d\d/.test(r.dernier));

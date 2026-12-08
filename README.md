@@ -17,6 +17,8 @@ Code du planning de garde et de l'appli mobile (Google Sheets + Apps Script), po
 2. Créer 4 fichiers : `Code`, `Init`, `AppliServeur` (script) et `Appli` (HTML), y coller le contenu de `src/`.
 3. Recharger le classeur → menu **Planning › Initialiser le classeur**, puis **Générer toute l'année**.
 4. Apps Script › Déployer › Nouveau déploiement › Application Web (exécuter en tant que moi, accès : tout le monde).
+   **À chaque mise à jour du code** : Déployer › Gérer les déploiements › ✏️ › Version : *Nouvelle version* › Déployer
+   (même adresse ; sans ça l'appli garde l'ancien code, alors que le tableur et les déclencheurs prennent le nouveau).
 5. Coller l'URL `/exec` dans l'onglet Paramètres → menu **Liens personnels**.
 6. Menu **📄 Créer / mettre à jour les tableurs par garde** (une fois) : un tableur en lecture seule par garde active
    (ses 12 mois, ses remplacements, ses compteurs), lien noté dans l'onglet Gardes, colonne N. Mis à jour à chaque recalcul.
