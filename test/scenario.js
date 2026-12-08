@@ -33,17 +33,18 @@ test('lecture des données', () => {
   eqJ(['3', '4'].map(g => d.gardes[g].chef + ' / ' + d.gardes[g].adjoint), ['LAMIRAL Frédéric / GARAUDE Cyril', 'BROYER Christophe / BROYER Emilien']);
   assert(d.personnes[G.cleNom('SAGUEZ Kevin')].comps['CA FPTSR']);
   assert(d.personnes[G.cleNom('BOSSET Cyril')].comps['COD0'], 'fermeture COD1 → COD0');
-  assert.strictEqual(d.calendrier.filter(x => x.garde === '1').length, 86);
+  assert.strictEqual(d.calendrier.filter(x => x.garde === '1').length, 85);
 });
 
 test('calendrier conforme au planning officiel 2027 (chaque jour a une seule garde)', () => {
   const n = g => d.calendrier.filter(x => x.garde === g && x.cle < '2028').length;
-  eqJ(['1', '2', '3', '4'].map(n), [86, 94, 92, 93]);
+  eqJ(['1', '2', '3', '4'].map(n), [85, 94, 92, 93]);
   const jours = d.calendrier.filter(x => x.cle < '2028').map(x => x.cle);
-  assert.strictEqual(new Set(jours).size, 365, 'chaque jour de 2027 une seule fois');
+  assert.strictEqual(new Set(jours).size, 364, 'chaque jour du 02/01 au 31/12/2027 une seule fois');
+  assert(!jours.includes('2027-01-01'), 'le 01/01/2027 appartient au planning 2026');
   const g = k => d.calendrier.find(x => x.cle === k).garde;
-  eqJ(['2027-01-01', '2027-05-08', '2027-11-11', '2027-12-01', '2027-12-25', '2028-01-01'].map(g), ['1', '3', '4', '3', '3', '2']);
-  assert.strictEqual(d.calendrier.filter(x => x.ferie).length, 11);
+  eqJ(['2027-05-08', '2027-11-11', '2027-12-01', '2027-12-25', '2028-01-01'].map(g), ['3', '4', '3', '3', '2']);
+  assert.strictEqual(d.calendrier.filter(x => x.ferie).length, 10);
   const c4 = G.construirePlanning(d).creneaux.filter(c => c.garde === '4');
   assert(c4.length > 20 && c4.every(c => c.cle <= '2027-03-31'), 'garde 4 planifiée jusqu\'au 31/03 seulement'); // 10 en 2027 + 1er janvier 2028 (Pentecôte = SPP, en note)
 });
@@ -53,10 +54,10 @@ test('génération de toute l\'année', () => {
   const mois = ss.getSheets().map(s => s.getName()).filter(n => /\d{4}$/.test(n));
   assert.strictEqual(mois.length, 12, mois.join(','));
   const jan = ss.getSheetByName('Janvier 2027');
-  assert.strictEqual(jan.cell(2, 2), 'GARDE 1');
-  assert.strictEqual(jan.cell(3, 2), 'Ven. 01/01\nJour de l\'an');
-  assert(/Postée jour/.test(jan.cell(4, 2)), 'vendredi férié : journée postée');
-  assert(/Nuit/.test(jan.cell(4, 3)));
+  assert.strictEqual(jan.cell(2, 2), 'GARDE 2', '02 et 03/01 : garde 3 (inactive), puis lundi 04 : garde 2');
+  assert.strictEqual(jan.cell(3, 2), 'Lun. 04/01');
+  assert(!JSON.stringify(jan.v).includes('01/01'), 'pas de 01/01/2027 (planning 2026)');
+  assert(/Nuit/.test(jan.cell(4, 2)));
   assert.ok(ss.getSheetByName('Compteurs').cell(1, 1).startsWith('GARDE 1'));
 });
 
@@ -90,7 +91,7 @@ test('accueil et rôles', () => {
   eqJ(a.gere, ['1', '2', '3', '4']);
   assert.strictEqual(a.garde, '1');
   assert.strictEqual(a.trinome, 'Trinôme Kevin');  // avant le 01/01/2027 : 1re composition
-  assert.strictEqual(a.gardes[0].cle, '2027-01-01');
+  assert.strictEqual(a.gardes[0].cle, '2027-01-13');
   const b = G.apiAccueil(BEN);
   assert.strictEqual(b.role, 'adjoint'); eqJ(b.gere, ['1']);
   const e = G.apiAccueil(ERIC);
@@ -103,7 +104,7 @@ test('accueil et rôles', () => {
 });
 
 test('état de la garde', () => {
-  const e = G.apiEtat(KEV, '2027-01-01', '1');
+  const e = G.apiEtat(KEV, '2027-01-30', '1');
   assert.strictEqual(e.creneaux.length, 2);
   assert.strictEqual(e.creneaux[0].blocs[0].code, 'POSTE');
   const e2 = G.apiEtat(ERIC, null, null);
@@ -492,7 +493,7 @@ test('un tableur par garde : ses mois, ses remplacements, rien des autres', () =
   // le mois de la garde 1 ne contient que des créneaux G1
   const jan = t1.getSheetByName('Janvier 2027');
   const bandeau = jan.v[1].filter(x => x);
-  assert(bandeau.length > 10 && bandeau.every(x => x === 'GARDE 1'), 'uniquement la garde 1');
+  assert(bandeau.length >= 8 && bandeau.every(x => x === 'GARDE 1'), 'uniquement la garde 1');
   assert(ss.getSheetByName('Janvier 2027').v[1].includes('GARDE 2'), 'le tableur principal a toutes les gardes');
   // remplacements : uniquement ceux de la garde
   const d = G.lireDonnees(ss);
