@@ -1146,7 +1146,7 @@ function enginsDe_(c) {
     return { texte: c.poste !== null ? 'FPTSR + VSAV' : (epc ? 'FPTSR + VSAV ou EPC' : 'FPTSR + VSAV'),
       niveau: (c.poste !== null || epc) ? 'ok' : 'moyen', messages: cv.messages };
   }
-  if (cv.seul && cv.seul.FPTSR && cv.seul.VSAV) return { texte: 'FPTSR ou VSAV (pas les deux)', niveau: 'ko', messages: cv.messages };
+  if (cv.seul && cv.seul.FPTSR && cv.seul.VSAV) return { texte: 'FPTSR ou VSAV', niveau: 'ko', messages: cv.messages };
   return { texte: ['FPTSR', 'VSAV'].filter(function (e) { return !(cv.seul ? cv.seul[e] : cv[e]); }).join(' + ') + ' non armé', niveau: 'ko', messages: cv.messages };
 }
 
@@ -1235,7 +1235,7 @@ function dessinerMois(ss, planning, d, mois) {
       if (!compteur[role]) return;
       for (let k = compteur[role]; k < 3; k++) {
         const r = cellules[role] + k - 1;
-        V[r][col] = 'place libre'; B[r][col] = COULEUR.ko; F[r][col] = COULEUR.koTexte;
+        B[r][col] = COULEUR.ko;
         N[r][col] = 'Trinôme incomplet : place libre. Un renfort peut se proposer dans l\'appli (➕ Renforts).';
       }
     });

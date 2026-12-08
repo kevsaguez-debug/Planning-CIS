@@ -419,14 +419,14 @@ test('armement : tous les présents, FPTSR d\'abord, puis VSAV ; place vide en r
   const c = pN.creneaux.find(c => c.garde === '2' && c.cle === '2027-01-10' && c.type === 'MATIN');
   assert.strictEqual(c.couverture.FPTSR, true, 'FPTSR armé');
   assert.strictEqual(c.couverture.VSAV, false, 'pas de VSAV en même temps');
-  assert.strictEqual(GN.enginsDe_(c).texte, 'FPTSR ou VSAV (pas les deux)');
+  assert.strictEqual(GN.enginsDe_(c).texte, 'FPTSR ou VSAV');
   assert.deepStrictEqual(Array.from(c.couverture.messages), ['FPTSR + VSAV : effectif 8/9']);
   const sam = pN.creneaux.find(c => c.garde === '2' && c.cle === '2027-01-09' && c.type === 'JOUR');
-  assert.strictEqual(GN.enginsDe_(sam).texte, 'FPTSR ou VSAV (pas les deux)', 'samedi jour aussi');
+  assert.strictEqual(GN.enginsDe_(sam).texte, 'FPTSR ou VSAV', 'samedi jour aussi');
   GN.genererTout();
   const jan = ssN.getSheetByName('Janvier 2027');
   const col = jan.v[2].findIndex((x, j) => /Dim\. 10\/01/.test(x) && /matin/i.test(jan.v[3][j]));
-  assert.strictEqual(jan.v[14][col], 'place libre', 'AST2 : 3e place vide');
+  assert.strictEqual(jan.v[14][col], '', 'AST2 : 3e place vide, sans texte');
   assert.strictEqual(jan.st[15 + ':' + (col + 1)].bg, '#fce1df', 'en rouge');
 });
 
