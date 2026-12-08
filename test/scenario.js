@@ -400,6 +400,21 @@ test('recalcul : une modification faite pendant un recalcul n\'est jamais perdue
   assert.throws(() => G.apiRecalculer(BOSSET), /Réservé/);
 });
 
+test('armement : tous les présents, FPTSR d\'abord, puis VSAV ; place vide en rouge', () => {
+  const ssN = new Classeur(), GN = creerContexte(ssN); GN.initialiser();
+  const dN = GN.lireDonnees(ssN), pN = GN.construirePlanning(dN); GN.appliquerRemplacements(pN, dN); GN.evaluerCouverture(pN, dN);
+  // G2, dim. 10/01 matin : postés Rion/Paquelier/Gonnard + AST1 Gigante/Dussoulier/Bonnet = FPTSR ; restent Boyat, Guillot
+  const c = pN.creneaux.find(c => c.garde === '2' && c.cle === '2027-01-10' && c.type === 'MATIN');
+  assert.strictEqual(c.couverture.FPTSR, true, 'FPTSR armé');
+  assert.strictEqual(c.couverture.VSAV, false, 'VSAV non armé');
+  assert.deepStrictEqual(Array.from(c.couverture.messages), ['VSAV : effectif 2/3']);
+  GN.genererTout();
+  const jan = ssN.getSheetByName('Janvier 2027');
+  const col = jan.v[2].findIndex((x, j) => /Dim\. 10\/01/.test(x) && /matin/i.test(jan.v[3][j]));
+  assert.strictEqual(jan.v[14][col], 'place libre', 'AST2 : 3e place vide');
+  assert.strictEqual(jan.st[15 + ':' + (col + 1)].bg, '#fce1df', 'en rouge');
+});
+
 test('un tableur par garde : ses mois, ses remplacements, rien des autres', () => {
   G.creerTableursGarde();
   const gardesSh = ss.getSheetByName('Gardes');

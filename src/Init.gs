@@ -213,7 +213,7 @@ function initParametres(ss) {
     ['Historique', 'journal de toutes les modifications faites depuis l\'appli', ''],
     ['', '', ''],
     ['RÈGLES APPLIQUÉES', '', ''],
-    ['• Nuit 19h-07h : AST1 + AST2 = FPTSR (6), AST3 = VSAV ou EPC.', '', ''],
+    ['• Engins : avec tous les présents (postés + astreintes), le FPTSR part d\'abord (6), ceux qui restent arment le VSAV ou l\'EPC (3). Place vide d\'un trinôme = case rouge.', '', ''],
     ['• Week-end : chaque trinôme fait une nuit en AST1, une en AST2, une en AST3 (ven → sam → dim).', '', ''],
     ['• Postes (VSAV en 4 min) : samedi jour, dimanche matin, dimanche après-midi. L\'AST1 du samedi soir est posté le dimanche après-midi.', '', ''],
     ['• Férié de semaine : rattaché au week-end le plus proche, chaque trinôme fait 12h postées. Vendredi férié : journée postée par le P3 de la nuit.', '', ''],

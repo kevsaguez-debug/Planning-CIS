@@ -1027,10 +1027,8 @@ function evaluerCouverture(planning, d) {
       const tranche = uniq.length > 2 ? ' (' + hh(uniq[i]) + '-' + hh(uniq[i + 1]) + ')' : '';
       const tous = quiEst(['POSTE', 'AST1', 'AST2', 'AST3']).filter(Boolean);
       tous.forEach(function (n, j) { if (tous.indexOf(n) !== j) res.messages.push('Doublon : ' + n + tranche); });
-      const fpt = verifierEngin('FPTSR', quiEst(['AST1', 'AST2']), d);
-      const secours = c.poste !== null ? quiEst(['POSTE']) : quiEst(['AST3']);
-      const vsav = verifierEngin('VSAV', secours, d);
-      const epc = verifierEngin('EPC', secours, d);
+      const arm = armement_(tous, d);
+      const fpt = arm.fpt, vsav = arm.vsav, epc = arm.epc;
       if (!fpt.ok) { res.FPTSR = false; res.messages.push('FPTSR : ' + fpt.manque + tranche); }
       if (!vsav.ok) { res.VSAV = false; res.messages.push('VSAV : ' + vsav.manque + tranche); }
       if (!epc.ok) res.EPC = false;
@@ -1038,6 +1036,49 @@ function evaluerCouverture(planning, d) {
     res.messages = res.messages.filter(function (m, i) { return res.messages.indexOf(m) === i; });
     c.couverture = res;
   });
+}
+
+/**
+ * Armement avec tous les présents (postés + astreintes), comme au départ réel :
+ * le FPTSR d'abord (6 : CA FPTSR + COD1 + 4), puis le VSAV (ou l'EPC) avec ceux qui restent.
+ * On choisit l'équipage FPTSR qui laisse de quoi armer le VSAV, sinon l'EPC.
+ * Si le FPTSR ne peut pas partir, les présents arment le VSAV / l'EPC.
+ */
+function armement_(noms, d) {
+  const vus = {};
+  const pers = noms.filter(function (n) { const k = cleNom(n || ''); if (!n || vus[k]) return false; vus[k] = true; return true; })
+    .map(function (n) { return d.personnes[cleNom(n)] || { nom: n, comps: {}, stagiaire: false }; })
+    .filter(function (p) { return !p.stagiaire; });
+  const tousNoms = pers.map(function (p) { return p.nom; });
+  const F = ENGINS.FPTSR;
+  const paires = function (eng, idx) {
+    const r1 = ENGINS[eng].roles[0], r2 = ENGINS[eng].roles[1], out = [];
+    idx.forEach(function (i) { if (pers[i].comps[r1]) idx.forEach(function (j) { if (j !== i && pers[j].comps[r2]) out.push([i, j]); }); });
+    return out;
+  };
+  const idx = pers.map(function (p, i) { return i; });
+  const pf = pers.length >= F.effectif ? paires('FPTSR', idx) : [];
+  if (!pf.length) return { fpt: verifierEngin('FPTSR', tousNoms, d), vsav: verifierEngin('VSAV', tousNoms, d), epc: verifierEngin('EPC', tousNoms, d) };
+  const utile = function (i) {
+    const c = pers[i].comps; return (c['CA VSAV'] ? 2 : 0) + (c['COD0'] ? 1 : 0) + (c['CA EPC'] ? 2 : 0) + (c['COD6'] ? 1 : 0);
+  };
+  let best = null, bestScore = -1;
+  for (let a = 0; a < pf.length && bestScore < 3; a++) {
+    const f = pf[a];
+    const reste = idx.filter(function (i) { return i !== f[0] && i !== f[1]; });
+    const garder = [[]].concat(paires('VSAV', reste), paires('EPC', reste));
+    for (let b = 0; b < garder.length && bestScore < 3; b++) {
+      const g = garder[b];
+      const candidats = reste.filter(function (i) { return g.indexOf(i) < 0; })
+        .sort(function (x, y) { return utile(x) - utile(y); }).concat(g);
+      const equipiers = candidats.slice(0, F.effectif - 2);
+      const restants = reste.filter(function (i) { return equipiers.indexOf(i) < 0; }).map(function (i) { return pers[i].nom; });
+      const vsav = verifierEngin('VSAV', restants, d), epc = verifierEngin('EPC', restants, d);
+      const score = (vsav.ok ? 2 : 0) + (epc.ok ? 1 : 0);
+      if (score > bestScore) { bestScore = score; best = { fpt: { ok: true, manque: '' }, vsav: vsav, epc: epc }; }
+    }
+  }
+  return best;
 }
 
 function verifierEngin(engin, noms, d) {
@@ -1154,6 +1195,15 @@ function dessinerMois(ss, planning, d, mois) {
       if (rendu.bg === COULEUR.nonRemplace) { F[r][col] = '#ffffff'; W[r][col] = 'bold'; }
       lignes[r][0] = Math.max(lignes[r][0], rendu.texte.split('\n').length);
     });
+    // trinôme incomplet : la place vide passe en rouge (un renfort peut la prendre)
+    Object.keys(cellules).forEach(function (role) {
+      if (!compteur[role]) return;
+      for (let k = compteur[role]; k < 3; k++) {
+        const r = cellules[role] + k - 1;
+        V[r][col] = 'place libre'; B[r][col] = COULEUR.ko; F[r][col] = COULEUR.koTexte;
+        N[r][col] = 'Trinôme incomplet : place libre. Un renfort peut se proposer dans l\'appli (➕ Renforts).';
+      }
+    });
     c.renforts.forEach(function (x) {
       lignesStag.push(nomCourt(x.nom) + ((x.d > c.debut || x.f < c.fin) ? ' ' + hh(x.d) + '-' + hh(x.f) : ''));
       notesStag.push(x.nom + ' en plus');
@@ -1168,9 +1218,8 @@ function dessinerMois(ss, planning, d, mois) {
     V[L.engins - 1][col] = (e.niveau === 'ko' ? '⚠ ' : '') + e.texte;
     B[L.engins - 1][col] = COULEUR[e.niveau]; F[L.engins - 1][col] = COULEUR[e.niveau + 'Texte'];
     W[L.engins - 1][col] = 'bold';
-    N[L.engins - 1][col] = c.poste !== null
-      ? 'FPTSR = AST 1 + AST 2 · VSAV = garde postée (4 min)'
-      : 'FPTSR = AST 1 + AST 2 · AST 3 = VSAV ou EPC (3 SP, un seul des deux)\nVert : AST 3 peut armer VSAV ET EPC · Jaune : VSAV seulement · Rouge : minimum non tenu';
+    N[L.engins - 1][col] = 'Tous les présents (postés + astreintes) : le FPTSR part d\'abord (6, dont CA FPTSR et COD1), ceux qui restent arment le VSAV (3) ou l\'EPC.' +
+      (c.poste !== null ? '' : '\nVert : il reste de quoi armer VSAV ET EPC · Jaune : VSAV seulement') + ' · Rouge : minimum non tenu';
     if (c.couverture.messages.length) {
       V[L.alertes - 1][col] = c.couverture.messages.join('\n');
       B[L.alertes - 1][col] = COULEUR.ko; F[L.alertes - 1][col] = COULEUR.koTexte;
