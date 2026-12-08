@@ -563,6 +563,7 @@ test('ISP : l\'infirmier se met disponible, le chef en ajoute, ligne ISP du plan
   const j2 = G.jetons_(); j2.tokIsp1 = 'MICHEL Valérie'; j2.tokIsp2 = 'BAS Frédéric'; G.enregistrerJetons_(j2);
   const ISP1 = 'tokIsp1', ISP2 = 'tokIsp2';
   assert(G.apiAccueil(ISP1).isp, 'bouton « Mes disponibilités ISP »');
+  assert(G.membresAppli_(G.lireDonnees(ss)).some(m => m.nom === 'MICHEL Valérie'), 'les ISP ont un lien personnel');
   assert(!G.apiAccueil(BOYAT).isp);
   const q = G.apiIsp(ISP1, null);
   assert.strictEqual(q.garde, '1'); assert(!q.chef);

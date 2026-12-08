@@ -80,7 +80,7 @@ function membresAppli_(d) {
   gardesActives(d).forEach(function (g) {
     add(d.gardes[g].chef, g); add(d.gardes[g].adjoint, g);
     (d.trinomes[g] || []).forEach(function (v) { v.liste.forEach(function (t) { t.membres.forEach(function (n) { add(n, g); }); }); });
-    Object.keys(d.personnes).forEach(function (k) { const p = d.personnes[k]; if (p.garde === g && !/^ISP/i.test(p.grade)) add(p.nom, g); });
+    Object.keys(d.personnes).forEach(function (k) { const p = d.personnes[k]; if (p.garde === g) add(p.nom, g); }); // ISP compris : ils se mettent disponibles dans l'appli
   });
   return out;
 }
