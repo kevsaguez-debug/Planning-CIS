@@ -164,7 +164,7 @@ test('équipe : compétences, nouvelle recrue, lien', () => {
   assert.throws(() => G.apiEnregistrerAgent(BEN, { nouveau: true, nomFamille: 'Martin', prenom: 'Jean-Paul', garde: '1', comps: {} }), /existe déjà/);
   assert.throws(() => G.apiEnregistrerAgent(BEN, { nouveau: true, nomFamille: 'X', prenom: 'Y', garde: '2', comps: {} }), /ta garde/);
   const l = G.apiLienAgent(BEN, 'MARTIN Jean-Paul', false);
-  assert(/Gestion_Garde\/\?app=cis&id=[a-f0-9]{12}$/.test(l.lien), l.lien);
+  assert(/Gestion_Garde\/\?id=[a-f0-9]{12}$/.test(l.lien), l.lien);
   const l2 = G.apiLienAgent(BEN, 'MARTIN Jean-Paul', false);
   assert.strictEqual(l.lien, l2.lien);
   // la recrue se connecte

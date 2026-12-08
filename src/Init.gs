@@ -202,7 +202,7 @@ function initParametres(ss) {
     ['Copie de toutes les notifications au super admin', 'Non', 'Oui = reçoit aussi les absences de toutes les gardes'],
     ['Adresse de l\'appli', 'https://script.google.com/macros/s/AKfycbySx_wRAFeOJjLVCztmnk_CR0OthVvWim6jBWAQ_qvK8gJrna6igbylEngSS-SUjUhgGQ/exec', 'adresse du déploiement (se termine par /exec). Mise à jour du code : Gérer les déploiements › Nouvelle version, l\'adresse ne change pas'],
     ['Tableurs de garde lisibles par lien', 'Oui', 'Oui = toute personne ayant le lien peut LIRE le tableur de sa garde (pas besoin de compte Google). Non = partage à faire à la main dans Drive'],
-    ['Adresse de la page d\'accueil', 'https://kevsaguez-debug.github.io/Gestion_Garde/?app=cis', 'page avec l\'icône : les liens personnels l\'utilisent. « ?app=cis » = ouvrir l\'appli du centre (et non l\'ancienne appli garde 2)'],
+    ['Adresse de la page d\'accueil', 'https://kevsaguez-debug.github.io/Gestion_Garde/', 'page avec l\'icône : les liens personnels l\'utilisent'],
     ['', '', ''],
     ['OÙ RÉGLER QUOI', '', ''],
     ['Gardes', 'chef, adjoint, stagiaire par défaut, trinôme d\'AST1 du mardi / mercredi / jeudi, e-mails, garde active ou non', ''],
