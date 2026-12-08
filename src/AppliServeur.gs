@@ -26,7 +26,7 @@ function doGet(e) {
   t.jeton = jeton;
   return t.evaluate()
     .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL)
-    .setTitle('Gardes · Pont-de-Veyle')
+    .setTitle('Gardes · CIS Pont-de-Veyle')
     .addMetaTag('viewport', 'width=device-width, initial-scale=1, viewport-fit=cover');
 }
 
