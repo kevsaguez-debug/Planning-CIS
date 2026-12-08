@@ -188,10 +188,59 @@
         '<button class="btn btn-blanc" onclick="mesDeclarations()">Mes déclarations</button></div>' +
         (gere ? '<div class="grille2"><button class="btn btn-noir" onclick="tableau(null)">Tableau de bord' + (a.nbAValider ? '<span class="pastille-n">' + a.nbAValider + '</span>' : '') + '</button>' +
           '<button class="btn btn-noir" onclick="equipe(null)">Mon équipe</button></div>' : '') +
+        (a.isp ? '<button class="btn btn-blanc" onclick="ispEcran(null)">🩺 Mes disponibilités ISP</button>' : '') +
         (a.urlAgenda ? '<button class="btn btn-blanc" onclick="agenda()">📅 Mes gardes dans mon agenda</button>' : '') +
         (a.urlPlanning ? '<a class="lien" href="' + esc(a.urlPlanning) + '" target="_blank">' + esc(a.libTableur || 'Ouvrir le tableur') + '</a>' : '') + '</div>';
       app.innerHTML = h;
     }
+  }
+
+  // ---------- ISP (infirmiers) ----------
+  // L'infirmier se met disponible sur les gardes de sa garde ; le chef peut ajouter n'importe quel ISP.
+  function ispEcran(garde) {
+    charge();
+    api('apiIsp', [garde], function (q) { S.isp = q; if (q.chef && !S.ispChoix && q.infirmiers.length) S.ispChoix = q.infirmiers[0].nom; dessinerIsp(); });
+  }
+  function dessinerIsp() {
+    var q = S.isp, h = entete(q.chef ? 'Infirmiers (ISP)' : 'Mes disponibilités ISP', q.chef ? 'tableau(' + js(q.garde) + ')' : 'accueil()', 'Garde ' + q.garde);
+    h += '<div class="section">' + (q.chef ? puces(q.gardesGerees, q.garde, 'ispEcran') : '');
+    h += '<div class="carte det" style="font-size:14px;line-height:1.45">' + (q.chef
+      ? 'Choisis l\'infirmier, puis touche <b>+</b> sur les gardes où il est disponible. Il apparaît sur la ligne ISP du planning (il ne compte pas dans l\'armement des engins).'
+      : 'Touche <b>Je suis dispo</b> sur les gardes où tu peux venir : tu apparais sur la ligne ISP du planning et le chef de garde est prévenu.') + '</div>';
+    if (q.chef) {
+      if (!q.infirmiers.length) h += '<div class="carte vide">Aucun ISP dans l\'effectif (grade ISP).</div>';
+      else h += '<label class="champ">ISP à placer<select onchange="S.ispChoix=this.value">' + q.infirmiers.map(function (x) {
+        return '<option value="' + esc(x.nom) + '"' + (x.nom === S.ispChoix ? ' selected' : '') + '>' + esc(x.nom) + (x.garde !== q.garde ? ' (G' + esc(x.garde) + ')' : '') + '</option>';
+      }).join('') + '</select></label>';
+    }
+    h += '<div class="liste" style="margin-top:12px">';
+    h += q.creneaux.length ? q.creneaux.map(function (c, i) {
+      var moi = c.presents.filter(function (p) { return p.moi; })[0];
+      var noms = c.presents.map(function (p) {
+        return '<span style="display:inline-flex;align-items:center;gap:4px;margin-right:8px"><b style="color:#b0306f">🩺 ' + esc(court(p.nom)) + '</b>' + (p.partiel ? ' <span class="det">' + esc(p.partiel) + '</span>' : '') +
+          (q.chef ? '<button class="lien" aria-label="Retirer" onclick="ispRetirer(' + p.ligne + ')">✕</button>' : '') + '</span>';
+      }).join('');
+      var bouton = q.chef ? '<button class="btn btn-blanc btn-petit" style="width:auto;padding:0 14px" onclick="ispAjouter(' + i + ')" aria-label="Ajouter l\'ISP choisi"><b style="font-size:22px">+</b></button>'
+        : moi ? '<button class="btn btn-blanc btn-petit" style="width:auto;padding:0 12px" onclick="ispRetirer(' + moi.ligne + ')">Me retirer</button>'
+        : '<button class="btn btn-rouge btn-petit" style="width:auto;padding:0 12px" onclick="ispAjouter(' + i + ')">Je suis dispo</button>';
+      return '<div><span style="min-width:62px;display:flex;flex-direction:column;border-left:4px solid ' + esc(q.couleur) + ';padding-left:8px"><small class="det">' + esc(c.jourCourt) + '</small><b class="cond" style="font-size:20px">' + esc(c.jourNum) + '</b><small class="det">' + esc(c.mois) + '</small></span>' +
+        '<span style="flex-grow:1;display:flex;flex-direction:column;gap:3px"><span style="font-weight:600">' + esc(c.libelle) + '</span><span class="det" style="font-size:14px">' + esc(c.horaire) + '</span>' +
+        (noms ? '<span style="font-size:14px">' + noms + '</span>' : '') + '</span>' + bouton + '</div>';
+    }).join('') : '<div class="vide">Aucune garde à venir.</div>';
+    app.innerHTML = h + '</div></div><div class="bas"><button class="btn btn-blanc" onclick="' + (q.chef ? 'tableau(' + js(q.garde) + ')' : 'accueil()') + '">Retour</button></div>';
+  }
+  function ispAjouter(i) {
+    var q = S.isp, c = q.creneaux[i];
+    var nom = q.chef ? S.ispChoix : q.nom;
+    if (!nom) return;
+    charge('Enregistrement…');
+    api('apiIspAjouter', [c.id, nom], function () { ispEcran(q.garde); });
+  }
+  function ispRetirer(ligne) {
+    if (!confirm('Retirer cette disponibilité ?')) return;
+    var q = S.isp;
+    charge('Enregistrement…');
+    api('apiIspRetirer', [ligne], function () { ispEcran(q.garde); });
   }
 
   // ---------- Agenda ----------
@@ -245,7 +294,7 @@
     h += '<div class="section" style="padding-top:12px"><div style="font-size:14px;color:var(--doux);text-align:center">' + esc(c.onglet) + '</div>' +
       '<div class="bandeau n-' + c.engins.niveau + '"><span style="font-size:14px;font-weight:600">Engins armés</span><span class="cond" style="font-size:18px">' + esc(c.engins.texte) + '</span></div>';
     if (c.engins.messages.length) h += '<div class="bandeau n-ko" style="font-size:14px">' + c.engins.messages.map(esc).join('<br>') + '</div>';
-    var couleurs = { POSTE: ['var(--poste)', '#fff6d6', '#3a2a00'], AST1: ['var(--ast1)', '#dce8fb', '#fff'], AST2: ['var(--ast2)', '#e9f1fd', '#fff'], AST3: ['var(--ast3)', '#f1f4fb', '#fff'], STAG: ['var(--stag)', '#e3f4e6', '#fff'] };
+    var couleurs = { POSTE: ['var(--poste)', '#fff6d6', '#3a2a00'], AST1: ['var(--ast1)', '#dce8fb', '#fff'], AST2: ['var(--ast2)', '#e9f1fd', '#fff'], AST3: ['var(--ast3)', '#f1f4fb', '#fff'], STAG: ['var(--stag)', '#e3f4e6', '#fff'], ISP: ['#b0306f', '#fbe4ef', '#fff'] };
     c.blocs.forEach(function (b) {
       var col = couleurs[b.code];
       h += '<div class="bloc" style="background:' + col[1] + '"><div class="lab" style="background:' + col[0] + ';color:' + col[2] + '"><b>' + esc(b.titre) + '</b>' + (b.sous ? '<small>' + esc(b.sous) + '</small>' : '') + '</div><div class="noms">';
@@ -409,6 +458,7 @@
         '<button class="btn btn-noir" onclick="equipe(' + js(t.garde) + ')">Mon équipe</button>' +
         '<div class="grille2"><button class="btn btn-blanc" onclick="planningMois(' + js(t.garde) + ',null)">Planning du mois</button>' +
         '<button class="btn btn-blanc" onclick="renforts()">➕ Renforts</button></div>' +
+        '<button class="btn btn-blanc" onclick="ispEcran(' + js(t.garde) + ')">🩺 Infirmiers (ISP)</button>' +
         (t.urlPlanning ? '<a class="lien" href="' + esc(t.urlPlanning) + '" target="_blank">' + esc(t.libTableur || 'Ouvrir le tableur') + '</a>' : '') + '</div>';
       app.innerHTML = h;
     });

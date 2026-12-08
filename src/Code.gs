@@ -92,7 +92,7 @@ const COULEUR = {
   titre: '#a51d1d', texte: '#202124', texteDoux: '#5f6368',
   enteteWeekend: '#e9e3f5', enteteSemaine: '#e3eefb', enteteFerie: '#fbe2e2',
   labelPoste: '#f6c445', cellPoste: '#fff6d6', sansObjet: '#f4f4f4',
-  labelAst1: '#1a56b8', labelAst2: '#3b78d8', labelAst3: '#6b8fd6', labelStagiaire: '#2e8b45', cellStagiaire: '#e3f4e6',
+  labelAst1: '#1a56b8', labelAst2: '#3b78d8', labelAst3: '#6b8fd6', labelStagiaire: '#2e8b45', cellStagiaire: '#e3f4e6', labelIsp: '#b0306f', cellIsp: '#fbe4ef',
   cellAst1: '#dce8fb', cellAst2: '#e9f1fd', cellAst3: '#f1f4fb',
   remplace: '#fbd0a6', echange: '#e4dcf5', partiel: '#fde6cf', nonRemplace: '#d93025', renfort: '#d4f0dc',
   ok: '#dff3e2', okTexte: '#137333', moyen: '#fff4d1', moyenTexte: '#8a6100', ko: '#fce1df', koTexte: '#a50e0e',
@@ -101,6 +101,9 @@ const COULEUR = {
 
 const STAGIAIRE_EN_PLUS = '➕ Stagiaire en plus';
 const RENFORT = '➕ Renfort (place libre)';
+const ISP_DISPO = '🩺 ISP disponible'; // colonne « Absent » : l'infirmier (colonne « Remplacé par ») se met sur la garde
+/** Infirmier sapeur-pompier (grade ISP dans Effectif). */
+function estIsp_(p) { return !!(p && /^ISP/i.test(p.grade || '')); }
 const ENTETE_REMP = ['Date', 'Garde', 'Créneau', 'Absent', 'Remplacé par', 'Début\n(si partiel)', 'Fin\n(si partiel)', 'Commentaire', 'Vérification (auto)', 'Déclaré par', 'Validation\n(renforts)'];
 const COL_REMP = { date: 1, garde: 2, creneau: 3, absent: 4, remplacant: 5, debut: 6, fin: 7, commentaire: 8, verif: 9, par: 10, validation: 11 };
 const ENTETE_EFFECTIF = ['Garde', 'Grade', 'Nom', 'Permis', 'Fonction', 'Stagiaire'].concat(ORDRE_CASES).concat(['Remarque']);
@@ -285,12 +288,18 @@ function listesIntelligentes(ss, ligne) {
   const deGarde = [];
   vises.forEach(function (c) { c.positions.forEach(function (p) { if (deGarde.indexOf(p.titulaire) < 0) deGarde.push(p.titulaire); }); });
   sh.getRange(ligne, COL_REMP.absent).setDataValidation(SpreadsheetApp.newDataValidation()
-    .requireValueInList(deGarde.filter(Boolean).sort().concat([STAGIAIRE_EN_PLUS, RENFORT]), true).setAllowInvalid(true).build());
+    .requireValueInList(deGarde.filter(Boolean).sort().concat([STAGIAIRE_EN_PLUS, RENFORT, ISP_DISPO]), true).setAllowInvalid(true).build());
 
   const absentNom = String(v[3] || '');
   const cell = sh.getRange(ligne, COL_REMP.remplacant);
   const actifs = Object.keys(d.personnes).filter(function (k) { return d.personnes[k].disponible; });
   const pa = d.personnes[cleNom(absentNom)];
+  if (absentNom === ISP_DISPO) {
+    const isp = actifs.filter(function (k) { return estIsp_(d.personnes[k]); }).map(function (k) { return d.personnes[k]; })
+      .sort(function (a, b) { return (a.garde === garde ? 0 : 1) - (b.garde === garde ? 0 : 1) || (a.nom < b.nom ? -1 : 1); }).map(function (p) { return p.nom; });
+    if (isp.length) cell.setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(isp, true).setAllowInvalid(false).build());
+    return;
+  }
   if (absentNom === STAGIAIRE_EN_PLUS || (pa && pa.stagiaire)) {
     const stag = actifs.filter(function (k) { return d.personnes[k].stagiaire && k !== cleNom(absentNom); })
       .map(function (k) { return d.personnes[k].nom; }).sort();
@@ -301,7 +310,7 @@ function listesIntelligentes(ss, ligne) {
   const egaux = [], autres = [];
   actifs.forEach(function (k) {
     const p = d.personnes[k];
-    if (pris[k] || p.stagiaire) return;
+    if (pris[k] || p.stagiaire || estIsp_(p)) return;
     const ok = pa && COMPETENCES.every(function (c) { return !pa.comps[c] || p.comps[c]; });
     (ok ? egaux : autres).push(p.nom);
   });
@@ -567,7 +576,7 @@ function creerTableursGarde() {
     lm.getRange(1, 1, 5, 1).setValues([
       ['Planning de la garde ' + g + ' · ' + d.centre],
       ['Ce tableur est en lecture seule et se met à jour tout seul (remplacements, renforts, trinômes).'],
-      ['Une absence, un échange, un renfort : passe par l\'appli, avec ton lien personnel.'],
+      ['Une absence, un échange, un renfort, une disponibilité ISP : passe par l\'appli, avec ton lien personnel.'],
       ['Un onglet par mois, de janvier à décembre, l\'onglet « Remplacements » (ceux de la garde uniquement, filtrables) et « Compteurs ».'],
       ['Ne partage pas ce lien en dehors de la garde.'],
     ]).setWrap(true).setFontSize(12);
@@ -753,8 +762,8 @@ function lireDonnees(ss, depuisCache) {
     }
     d.remplacements.push({
       ligne: i + 1, cle: k, garde: garde, creneau: CRENEAU_SAISIE[String(r[i][2]).trim()] || null,
-      titulaire: [STAGIAIRE_EN_PLUS, RENFORT].indexOf(nettoyer(r[i][3])) >= 0 ? '' : nettoyer(r[i][3]), remplacant: nettoyer(r[i][4]),
-      renfort: nettoyer(r[i][3]) === RENFORT, validation: /^valid/i.test(String(r[i][10] || '').trim()) ? 'Validé' : /^refus/i.test(String(r[i][10] || '').trim()) ? 'Refusé' : '',
+      titulaire: [STAGIAIRE_EN_PLUS, RENFORT, ISP_DISPO].indexOf(nettoyer(r[i][3])) >= 0 ? '' : nettoyer(r[i][3]), remplacant: nettoyer(r[i][4]),
+      renfort: nettoyer(r[i][3]) === RENFORT, isp: nettoyer(r[i][3]) === ISP_DISPO, validation: /^valid/i.test(String(r[i][10] || '').trim()) ? 'Validé' : /^refus/i.test(String(r[i][10] || '').trim()) ? 'Refusé' : '',
       de: heure(r[i][5], tz), a: heure(r[i][6], tz), par: nettoyer(r[i][9]), statut: [],
     });
   }
@@ -974,6 +983,7 @@ function construirePlanningGarde(d, g) {
       membres(t).forEach(function (n) { c.positions.push(position('AST' + (i + 1), c, n, t)); });
     });
     c.renforts = [];
+    c.isp = []; // infirmiers qui se sont mis disponibles (aucun par défaut)
     if (G.stagiaireDefaut) c.positions.push(position('STAG', c, G.stagiaireDefaut, null));
   });
   return { creneaux: creneaux, annee: annee };
@@ -1009,6 +1019,15 @@ function appliquerRemplacements(planning, d) {
     if (r.remplacant && indisponible_(d, r.remplacant, r.cle)) r.statut.push('⚠ ' + nomCourt(r.remplacant) + ' est indisponible ce jour-là');
 
     if (r.renfort) { appliquerRenfort_(r, cibles, deb, fin, d); return; }
+    if (r.isp) { // infirmier disponible : ligne ISP, ne compte pas dans l'armement des engins
+      if (!r.remplacant) { r.statut.push('⚠ ISP sans nom (colonne « Remplacé par »)'); return; }
+      cibles.forEach(function (c) { c.isp.push({ nom: r.remplacant, d: Math.max(deb, c.debut), f: Math.min(fin, c.fin), ligne: r.ligne }); });
+      const pi = d.personnes[cleNom(r.remplacant)];
+      if (!pi) r.statut.push('⚠ absent de l\'onglet Effectif');
+      else if (!estIsp_(pi)) r.statut.push('⚠ ' + nomCourt(r.remplacant) + ' n\'a pas le grade ISP dans l\'Effectif');
+      r.statut.unshift('🩺 ISP sur la garde');
+      return;
+    }
     if (!r.titulaire) { // stagiaire en plus
       if (!r.remplacant) return;
       cibles.forEach(function (c) { c.renforts.push({ nom: r.remplacant, d: Math.max(deb, c.debut), f: Math.min(fin, c.fin) }); });
@@ -1248,10 +1267,10 @@ function enginsDe_(c) {
 
 const L = { // lignes de l'onglet mensuel (les lignes « sep » sont des espaces)
   titre: 1, garde: 2, date: 3, creneau: 4, poste: 5, ast1: 9, ast2: 13, ast3: 17,
-  stagiaire: 21, engins: 23, alertes: 24, total: 24,
-  seps: [8, 12, 16, 20, 22],
+  stagiaire: 21, isp: 23, engins: 25, alertes: 26, total: 26,
+  seps: [8, 12, 16, 20, 22, 24],
 };
-const BLOCS = [['poste', 3], ['ast1', 3], ['ast2', 3], ['ast3', 3], ['stagiaire', 1]];
+const BLOCS = [['poste', 3], ['ast1', 3], ['ast2', 3], ['ast3', 3], ['stagiaire', 1], ['isp', 1]];
 const H_LIGNE = 24;
 const LARG_COL = 168;
 
@@ -1280,6 +1299,7 @@ function dessinerMois(ss, planning, d, mois) {
   bloc(L.ast2, 'ASTREINTE 2', COULEUR.labelAst2, '#ffffff');
   bloc(L.ast3, 'ASTREINTE 3', COULEUR.labelAst3, '#ffffff');
   lab(L.stagiaire, 'STAGIAIRE', COULEUR.labelStagiaire, '#ffffff');
+  lab(L.isp, 'ISP', COULEUR.labelIsp, '#ffffff');
   lab(L.engins, 'Engins', '#ffffff');
   lab(L.alertes, 'Alertes', '#ffffff');
 
@@ -1302,6 +1322,12 @@ function dessinerMois(ss, planning, d, mois) {
     });
     if (c.poste !== null) for (let k = 0; k < 3; k++) B[L.ast3 - 1 + k][col] = COULEUR.sansObjet;
     B[L.stagiaire - 1][col] = COULEUR.cellStagiaire;
+    B[L.isp - 1][col] = COULEUR.cellIsp;
+    if (c.isp.length) {
+      V[L.isp - 1][col] = c.isp.map(function (x) { return nomCourt(x.nom) + ((x.d > c.debut || x.f < c.fin) ? ' ' + hh(x.d) + '-' + hh(x.f) : ''); }).join('\n');
+      N[L.isp - 1][col] = 'Infirmier(s) disponible(s) sur cette garde (saisi dans l\'appli ou dans Remplacements : Absent = « ' + ISP_DISPO + ' »). Ne compte pas dans l\'armement des engins.';
+      lignes[L.isp - 1][0] = Math.max(lignes[L.isp - 1][0], c.isp.length);
+    }
 
     const cellules = { POSTE: L.poste, AST1: L.ast1, AST2: L.ast2, AST3: L.ast3 };
     const compteur = { POSTE: 0, AST1: 0, AST2: 0, AST3: 0 };
@@ -1522,6 +1548,27 @@ function dessinerCompteurs(ss, planning, d) {
       });
     });
     push([]);
+    // Infirmiers : présences sur la garde (ils se mettent quand ils sont disponibles)
+    const isp = {};
+    crs.forEach(function (c) {
+      (c.isp || []).forEach(function (x) {
+        const k = cleNom(x.nom), e = isp[k] = isp[k] || { nom: x.nom, cles: {}, h: 0 };
+        e.cles[c.cle + c.type] = true; e.h += x.f - x.d;
+      });
+    });
+    Object.keys(d.personnes).forEach(function (k) {
+      const p = d.personnes[k];
+      if (estIsp_(p) && p.garde === g && p.disponible && !isp[k]) isp[k] = { nom: p.nom, cles: {}, h: 0 };
+    });
+    if (Object.keys(isp).length) {
+      push(['GARDE ' + g + ' · ISP (présences sur la garde)'], 'titre');
+      push(['Infirmier', 'Garde d\'affectation', 'Créneaux', 'Heures'], 'entete');
+      Object.keys(isp).sort().forEach(function (k) {
+        const e = isp[k], p = d.personnes[k];
+        push([e.nom, p ? libGarde(p.garde) : '?', Object.keys(e.cles).length, e.h]);
+      });
+      push([]);
+    }
   });
 
   push(['REMPLAÇANTS (toutes gardes, hors titulaires du créneau)'], 'titre');

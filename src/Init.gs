@@ -432,6 +432,7 @@ function initNotice(ss) {
     [X, 'Appli › « Mon équipe » : compétences, permis, fonction, nouvelle recrue, changement de garde, départ, trinômes datés, stagiaire par défaut, e-mails. Tout est noté dans « Historique ».'],
     [S, 'Renforts (garde à 8 : une place libre)'],
     [X, 'Appli › « Renforts » : chacun voit les places libres de toutes les gardes (date, heure, place), sans les noms, et peut se proposer. Le chef ou l\'adjoint valide dans son Tableau de bord : le renfort prend la place et compte dans l\'armement. Il peut aussi ajouter directement quelqu\'un.\nDans « Remplacements » : Absent = « ' + RENFORT + ' », colonne Validation = Validé / Refusé.'],
+    [X, 'Infirmiers (ISP) : pas de trinôme, ils se mettent sur les gardes quand ils sont disponibles. Appli › « 🩺 Mes disponibilités ISP » (l\'infirmier) ou Tableau de bord › « 🩺 Infirmiers (ISP) » (le chef). Ligne ISP sur le planning, hors armement des engins.\nDans « Remplacements » : Absent = « ' + ISP_DISPO + ' », Remplacé par = l\'infirmier.'],
     [S, 'À savoir'],
     [X, '• N\'écris jamais dans les onglets des mois : ils sont recalculés.\n• Erreur dans Remplacements ? Corrige la ligne ou efface-la entièrement.'],
   ];

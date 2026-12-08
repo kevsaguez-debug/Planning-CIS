@@ -13,7 +13,7 @@ const G = creerContexte(ss);
 G.initialiser();
 ss.getSheetByName('Paramètres').v.forEach(r => { if (r[0] === 'Adresse de l\'appli') r[1] = 'https://script.google.com/macros/s/TEST/exec'; });
 G.genererTout();
-G.enregistrerJetons_({ kev: 'SAGUEZ Kevin', eric: 'GIGANTE Eric', boyat: 'BOYAT Fabien', lamiral: 'LAMIRAL Frédéric', bosset: 'BOSSET Cyril' });
+G.enregistrerJetons_({ isp: 'MICHEL Valérie', kev: 'SAGUEZ Kevin', eric: 'GIGANTE Eric', boyat: 'BOYAT Fabien', lamiral: 'LAMIRAL Frédéric', bosset: 'BOSSET Cyril' });
 // un peu de vie : une absence non remplacée et un remplacement
 const gs = G.apiGardesADeclarer('boyat', false);
 G.apiDeclarer('boyat', { id: gs[0].id, remplacant: 'LAMIRAL Frédéric' });
@@ -24,6 +24,11 @@ const besoins = G.apiRenforts('lamiral').besoins.filter(b => b.garde === '2');
 G.apiProposerRenfort('lamiral', besoins[0].id, null);
 G.apiProposerRenfort('bosset', G.apiRenforts('bosset').besoins.filter(b => b.garde === '2')[1].id, null);
 G.apiValiderRenfort('eric', G.apiTableauBord('eric', '2').renforts.find(r => r.nom === 'BOSSET Cyril').ligne, true);
+
+// un ISP disponible sur deux gardes de la garde 1
+const ci = G.apiIsp('isp', null).creneaux;
+G.apiIspAjouter('isp', ci[1].id); G.apiIspAjouter('kev', ci[3].id, 'BAS Frédéric');
+while (G.__declencheurs.includes('repriseRecalcul')) G.repriseRecalcul();
 
 const html = fs.readFileSync(path.join(__dirname, '..', 'src', 'Appli.html'), 'utf8');
 
@@ -83,6 +88,11 @@ const html = fs.readFileSync(path.join(__dirname, '..', 'src', 'Appli.html'), 'u
   await ouvrir('boyat');
   await clic('Je ne peux pas assurer'); await page.waitForTimeout(300);
   await page.locator('.carte.garde').nth(1).click(); await shot('13-declarer', true);
+  await ouvrir('isp');
+  await shot('21-accueil-isp');
+  await page.evaluate(() => ispEcran(null)); await shot('22-isp-disponibilites');
+  await ouvrir('kev');
+  await page.evaluate(() => ispEcran('1')); await shot('23-isp-chef');
   await browser.close();
   console.log(erreurs.length ? 'ERREURS :\n' + erreurs.join('\n') : 'Aucune erreur JS');
 })();

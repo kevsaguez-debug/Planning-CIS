@@ -15,7 +15,7 @@ const test = (nom, fn) => { fn(); ok++; console.log('✔ ' + nom); };
 // Les écritures de l'appli redessinent les tableurs en arrière-plan (déclencheur « repriseRecalcul »).
 // Dans les tests, ce déclencheur part juste après l'appel (sauf si G.__sansFond).
 ['apiDeclarer', 'apiAnnuler', 'apiProposerRenfort', 'apiValiderRenfort', 'apiDeclarerIndispo', 'apiModifierIndispo', 'apiEnregistrerAgent',
-  'apiEnregistrerTrinomes', 'apiSupprimerTrinomes', 'apiEnregistrerReglages', 'apiRecalculer', 'apiAnnulerMouvement'].forEach(n => {
+  'apiEnregistrerTrinomes', 'apiSupprimerTrinomes', 'apiEnregistrerReglages', 'apiRecalculer', 'apiAnnulerMouvement', 'apiIspAjouter', 'apiIspRetirer'].forEach(n => {
   const orig = G[n];
   G[n] = (...a) => { const r = orig(...a); if (!G.__sansFond && !G.__occupe && G.__declencheurs.includes('repriseRecalcul')) G.repriseRecalcul(); return r; };
 });
@@ -557,6 +557,66 @@ test('rapidité : cache de lecture et tableurs redessinés en arrière-plan', ()
   G.repriseRecalcul();
   assert(rem.cell(l, 9), 'dessiné par la reprise');
   assert(!G.__declencheurs.length && !G.__props.RECALCUL_EN_ATTENTE);
+});
+
+test('ISP : l\'infirmier se met disponible, le chef en ajoute, ligne ISP du planning', () => {
+  const j2 = G.jetons_(); j2.tokIsp1 = 'MICHEL Valérie'; j2.tokIsp2 = 'BAS Frédéric'; G.enregistrerJetons_(j2);
+  const ISP1 = 'tokIsp1', ISP2 = 'tokIsp2';
+  assert(G.apiAccueil(ISP1).isp, 'bouton « Mes disponibilités ISP »');
+  assert(!G.apiAccueil(BOYAT).isp);
+  const q = G.apiIsp(ISP1, null);
+  assert.strictEqual(q.garde, '1'); assert(!q.chef);
+  assert(q.creneaux.length > 10 && q.creneaux.every(c => !c.presents.length), 'personne par défaut');
+  const c0 = q.creneaux[0];
+  // l'infirmier se met disponible
+  const nMails = G.__mails.length;
+  G.apiIspAjouter(ISP1, c0.id);
+  assert.strictEqual(G.__mails.length, nMails + 1, 'chef de garde prévenu');
+  assert(/ISP disponible/.test(G.__mails[G.__mails.length - 1].subject));
+  assert.throws(() => G.apiIspAjouter(ISP1, c0.id), /déjà sur cette garde/);
+  // pas sur une autre garde, et un non-ISP ne peut pas être placé
+  const autre = G.apiIsp(KEV, '2').creneaux[0];
+  assert.throws(() => G.apiIspAjouter(ISP1, autre.id), /ta garde/);
+  assert.throws(() => G.apiIspAjouter(BEN, c0.id, 'BOYAT Fabien'), /n'est pas ISP/);
+  // le chef (adjoint G1) ajoute l'ISP de la garde 2 sur une garde de la 1
+  const qc = G.apiIsp(BEN, '1');
+  assert(qc.chef && qc.infirmiers[0].nom === 'MICHEL Valérie', 'ISP de la garde en premier');
+  G.apiIspAjouter(BEN, c0.id, 'BAS Frédéric');
+  const pr = G.apiIsp(ISP1, null).creneaux[0].presents;
+  eqJ(pr.map(x => x.nom), ['MICHEL Valérie', 'BAS Frédéric']);
+  assert(pr[0].moi && !pr[1].moi);
+  // l'état de la garde et le mois dessiné montrent la ligne ISP ; pas dans l'armement
+  const [garde, cle, type] = c0.id.split('|');
+  const e = G.apiEtat(ISP1, cle, garde);
+  const cr = e.creneaux.find(x => x.type === type);
+  eqJ(cr.blocs.find(b => b.code === 'ISP').lignes.map(l => l.texte), ['MICHEL Valérie', 'BAS Frédéric']);
+  const { p } = planning();
+  const c = p.creneaux.find(x => x.garde === garde && x.cle === cle && x.type === type);
+  eqJ(c.isp.map(x => x.nom), ['MICHEL Valérie', 'BAS Frédéric']);
+  assert(!c.positions.some(x => /MICHEL|BAS F/.test(JSON.stringify(x.segments))), 'hors trinômes et hors armement');
+  const nomMois = ev('MOIS')[Number(cle.slice(5, 7)) - 1] + ' ' + cle.slice(0, 4);
+  const sh = ss.getSheetByName(nomMois);
+  assert.strictEqual(sh.cell(23, 1), 'ISP');
+  assert(sh.v[22].some(v => /MICHEL V\.\nBAS F\./.test(v)), 'ligne ISP remplie');
+  assert(/Engins/.test(sh.cell(25, 1)));
+  // l'ISP apparaît dans ses prochaines gardes et son agenda, mais ne « déclare » pas d'absence
+  assert(G.apiAccueil(ISP1).gardes.some(g => g.role === 'ISP'));
+  assert(!G.apiGardesADeclarer(ISP1, false).length);
+  assert(/🩺 ISP/.test(G.agendaIcs_(ISP1)));
+  // un ISP n'est pas proposé comme remplaçant d'un sapeur-pompier
+  const gs = G.apiGardesADeclarer(BOYAT, false);
+  const cand = G.apiCandidats(BOYAT, gs[0].id, null);
+  assert(!cand.egaux.concat(cand.autres).some(x => /^(MICHEL Valérie|BAS Frédéric|CARLIER)/.test(x.nom)));
+  // compteurs de la garde 1
+  assert(ss.getSheetByName('Compteurs').v.some(r => r[0] === 'MICHEL Valérie' && r[2] === 1));
+  // retrait : par l'infirmier lui-même, ou par le chef ; pas par un autre
+  assert.throws(() => G.apiIspRetirer(ISP2, pr[0].ligne), /tes propres/);
+  G.apiIspRetirer(ISP1, pr[0].ligne);
+  const pr2 = G.apiIsp(BEN, '1').creneaux[0].presents;
+  eqJ(pr2.map(x => x.nom), ['BAS Frédéric']);
+  G.apiIspRetirer(BEN, pr2[0].ligne);
+  assert(!G.apiIsp(ISP1, null).creneaux[0].presents.length);
+  assert.throws(() => G.apiIsp(BOYAT, null), /Réservé/);
 });
 
 console.log('\n' + ok + ' tests OK · ' + G.__mails.length + ' e-mails simulés');

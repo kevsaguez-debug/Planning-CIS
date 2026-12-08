@@ -21,6 +21,10 @@ const gs = G.apiGardesADeclarer('boyat', false);
 G.apiDeclarer('boyat', { id: gs[0].id, remplacant: 'LAMIRAL Frédéric' });
 const g1 = G.apiGardesADeclarer('kev', true, '1');
 G.apiDeclarer('kev', { id: g1[1].id, absent: 'BOSSET Cyril', remplacant: '' });
+// un ISP disponible (ligne ISP)
+const ci = G.apiIsp('kev', '1').creneaux;
+G.apiIspAjouter('kev', ci[1].id, 'MICHEL Valérie');
+while (G.__declencheurs.includes('repriseRecalcul')) G.repriseRecalcul();
 
 // GARDE=1 node test/apercu.js … → aperçu du tableur de la garde 1 (au lieu du tableur principal)
 let cible = ss;

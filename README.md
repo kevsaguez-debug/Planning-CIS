@@ -33,6 +33,14 @@ Code du planning de garde et de l'appli mobile (Google Sheets + Apps Script), po
   une déclaration n'attend jamais la fin d'un recalcul.
 - L'accueil est envoyé avec la page (un aller-retour de moins à l'ouverture).
 
+## Infirmiers (ISP)
+
+Pas de trinôme : ligne **ISP** sur chaque garde du planning, vide par défaut, hors armement des engins.
+L'infirmier (grade ISP dans Effectif) se met disponible sur les gardes de sa garde : appli › 🩺 Mes disponibilités ISP
+(le chef est prévenu par e-mail). Le chef / l'adjoint ajoute ou retire n'importe quel ISP : Tableau de bord › 🩺 Infirmiers (ISP).
+Dans le tableur : onglet Remplacements, Absent = « 🩺 ISP disponible », Remplacé par = l'infirmier.
+Un ISP n'est pas proposé comme remplaçant d'un sapeur-pompier.
+
 ## Qui voit quoi
 
 - **Tableur principal** : super admin(s) uniquement (toutes les gardes).

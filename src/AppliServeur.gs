@@ -12,7 +12,7 @@
  */
 
 const PROP_JETONS = 'JETONS';
-const LIB_ROLE = { POSTE: 'POSTÉ', AST1: 'AST 1', AST2: 'AST 2', AST3: 'AST 3', STAG: 'STAGIAIRE' };
+const LIB_ROLE = { POSTE: 'POSTÉ', AST1: 'AST 1', AST2: 'AST 2', AST3: 'AST 3', STAG: 'STAGIAIRE', ISP: 'ISP' };
 const HORIZON_JOURS = 120;
 
 // ======================= Pages & liens ============================
@@ -185,6 +185,7 @@ function rolesDe_(c, nom) {
     p.segments.forEach(function (s) { if (s.nom && cleNom(s.nom) === cleNom(nom)) out.push({ role: p.role, d: s.d, f: s.f }); });
   });
   c.renforts.forEach(function (x) { if (cleNom(x.nom) === cleNom(nom)) out.push({ role: 'STAG', d: x.d, f: x.f }); });
+  (c.isp || []).forEach(function (x) { if (cleNom(x.nom) === cleNom(nom)) out.push({ role: 'ISP', d: x.d, f: x.f }); });
   return out;
 }
 
@@ -200,7 +201,7 @@ function infoGarde_(d, g) { return { id: g, couleur: d.gardes[g].couleur, libell
  * Regroupe les créneaux par « garde déclarable » : la nuit d'un jour, et le jour
  * (journée postée, ou matin + après-midi du dimanche). id = garde|date|Nature.
  */
-function gardesDeclarables_(ctx, filtreNom, gardeFiltre) {
+function gardesDeclarables_(ctx, filtreNom, gardeFiltre, sansIsp) {
   const fin = ajouterJours(ctx.aujourdhui, HORIZON_JOURS);
   const groupes = {};
   const ordre = [];
@@ -208,7 +209,7 @@ function gardesDeclarables_(ctx, filtreNom, gardeFiltre) {
     if (c.cle < ctx.aujourdhui || c.cle > fin) return;
     if (gardeFiltre && c.garde !== gardeFiltre) return;
     const nature = c.type === 'NUIT' ? 'Nuit' : 'Jour';
-    const roles = filtreNom ? rolesDe_(c, filtreNom) : [];
+    const roles = filtreNom ? rolesDe_(c, filtreNom).filter(function (r) { return !sansIsp || r.role !== 'ISP'; }) : [];
     if (filtreNom && !roles.length) return;
     const id = c.garde + '|' + c.cle + '|' + nature;
     if (!groupes[id]) { groupes[id] = { id: id, garde: c.garde, cle: c.cle, nature: nature, creneaux: [], roles: [], debut: c.debut, fin: c.fin, ferie: c.ferie, weekend: c.weekend }; ordre.push(id); }
@@ -270,6 +271,7 @@ function apiAccueil(jeton) {
     urlPlanning: urlTableur_(ctx), libTableur: libTableur_(ctx), urlAgenda: urlAgenda_(ctx.d, jeton),
     nbBesoins: peutRenforcer_(ctx.d, ctx.nom) ? besoinsRenfort_(ctx, ctx.nom).filter(function (b) { return ctx.gere.indexOf(b.garde) < 0; }).length : 0,
     nbAValider: renfortsAValider_(ctx, null).length,
+    isp: estIsp_(p) && /^[1-4]$/.test(ctx.maGarde),
   };
 }
 
@@ -307,6 +309,9 @@ function detailCreneau_(c) {
   bloc('AST2', 'AST 2', '');
   if (c.poste === null) bloc('AST3', 'AST 3', '');
   bloc('STAG', 'STAGIAIRE', '');
+  blocs.push({ code: 'ISP', titre: 'ISP', sous: '', lignes: (c.isp || []).map(function (x) {
+    return { texte: x.nom, etat: 'normal', detail: (x.d > c.debut || x.f < c.fin) ? hh(x.d) + ' – ' + hh(x.f) : '' };
+  }) });
   return { type: c.type, onglet: LIB_TYPE[c.type] + ' · ' + hh(c.debut) + ' – ' + hh(c.fin), blocs: blocs, engins: enginsDe_(c) };
 }
 
@@ -379,7 +384,7 @@ function apiGardesADeclarer(jeton, pourAutrui, garde) {
     exigerGestion_(ctx, garde);
     return gardesDeclarables_(ctx, null, garde);
   }
-  return gardesDeclarables_(ctx, ctx.nom);
+  return gardesDeclarables_(ctx, ctx.nom, null, true); // l'ISP ne « déclare » pas : il retire sa disponibilité
 }
 
 function apiPersonnesDeGarde(jeton, id) {
@@ -409,7 +414,7 @@ function apiCandidats(jeton, id, absent) {
   Object.keys(ctx.d.personnes).sort().forEach(function (k) {
     const p = ctx.d.personnes[k];
     if (pris[k] || k === cleNom(absent) || !p.disponible || indisponible_(ctx.d, p.nom, g.cle)) return;
-    if (estStagiaire !== !!p.stagiaire) return;
+    if (estStagiaire !== !!p.stagiaire || estIsp_(p)) return; // un ISP ne remplace pas un sapeur-pompier
     if (estStagiaire) { egaux.push({ nom: p.nom, info: personneInfo_(ctx.d, p.nom) }); return; }
     const manque = pa ? competencesManquantes(pa, p) : [];
     if (!manque.length && p.renseigne) egaux.push({ nom: p.nom, info: personneInfo_(ctx.d, p.nom) });
@@ -485,7 +490,7 @@ function apiMesDeclarations(jeton) {
   const out = [];
   ctx.d.remplacements.forEach(function (r) {
     if (!r.cle || r.cle < ctx.aujourdhui) return;
-    const moi = cleNom(r.par) === cleNom(ctx.nom) || cleNom(r.titulaire) === cleNom(ctx.nom) || (r.renfort && cleNom(r.remplacant) === cleNom(ctx.nom));
+    const moi = cleNom(r.par) === cleNom(ctx.nom) || cleNom(r.titulaire) === cleNom(ctx.nom) || ((r.renfort || r.isp) && cleNom(r.remplacant) === cleNom(ctx.nom));
     if (!moi && !peutGerer_(ctx, r.garde)) return;
     out.push({ ligne: r.ligne, cle: r.cle, garde: r.garde, date: libelleDate(r.cle, '', r.garde), creneau: LIB_TYPE[r.creneau] || '',
       absent: libelleAbsent_(r), remplacant: r.remplacant, renfort: !!r.renfort,
@@ -508,7 +513,7 @@ function apiAnnuler(jeton, ligne, cle, absent) {
     if (!moi && !peutGerer_(ctx, r.garde)) throw new Error('Tu ne peux annuler que tes propres déclarations.');
     sh.deleteRow(ligne);
     demanderRecalcul_([cle.slice(0, 7), ajouterJours(cle, 2).slice(0, 7)], true);
-    if (r.renfort) return { ok: true };
+    if (r.renfort || r.isp) return { ok: true };
     notifier_(ctx, r.garde, '[Garde ' + r.garde + '] Annulation : ' + nomCourt(r.titulaire || 'stagiaire') + ' reprend sa garde du ' + libelleDate(cle, '', '').replace(/^\S+ /, ''),
       '<p><b>' + echapper_(r.titulaire || 'Stagiaire') + '</b> reprend sa garde (' + echapper_(libelleDate(cle, '', r.garde)) + ', ' + echapper_(LIB_TYPE[r.creneau] || '') + ').</p><p style="color:#777">Annulé par ' + echapper_(ctx.nom) + '.</p>');
     return { ok: true };
@@ -548,6 +553,7 @@ function apiTableauBord(jeton, garde) {
   for (let i = ctx.d.remplacements.length - 1; i >= 0; i--) {
     const r = ctx.d.remplacements[i];
     if (!r.cle || r.garde !== garde) continue;
+    if (r.isp) { if (dernieres.length < 6) dernieres.push({ texte: '🩺 ISP ' + nomCourt(r.remplacant), quand: JOURS_COURTS[jourSemaine(r.cle)] + ' ' + r.cle.slice(8, 10) + '/' + r.cle.slice(5, 7) + ' · ' + String(LIB_TYPE[r.creneau] || '').toLowerCase() }); continue; }
     if (r.cle.slice(0, 7) === moisCourant) nbMois++;
     if (dernieres.length < 6) dernieres.push({
       texte: r.renfort ? '➕ Renfort ' + nomCourt(r.remplacant) + (r.validation === 'Validé' ? '' : r.validation === 'Refusé' ? ' · refusé' : ' · à valider')
@@ -583,7 +589,7 @@ function nomsTrinomes_(d, garde) {
 // (« Renforts recherchés ») ; le chef ou l'adjoint valide d'un geste et la garde passe à 9.
 // Les autres gardes ne voient que le besoin (date, heure, place), jamais le planning nominatif.
 
-function libelleAbsent_(r) { return r.renfort ? 'Renfort (place libre)' : (r.titulaire || 'Stagiaire en plus'); }
+function libelleAbsent_(r) { return r.renfort ? 'Renfort (place libre)' : r.isp ? 'ISP disponible' : (r.titulaire || 'Stagiaire en plus'); }
 
 /** Peut se proposer en renfort : agent disponible, ni stagiaire, ni ISP. */
 function peutRenforcer_(d, nom) {
@@ -727,6 +733,96 @@ function apiValiderRenfort(jeton, ligne, accepter) {
   } finally {
     lock.releaseLock();
   }
+}
+
+// ======================= ISP (infirmiers) ==========================
+//
+// Les infirmiers affectés à une garde ne sont pas dans les trinômes : ils se mettent sur les gardes
+// quand ils sont disponibles (ou le chef les ajoute). Une ligne « 🩺 ISP disponible » dans Remplacements.
+
+/** Garde dont on gère les ISP : celle de l'infirmier, ou une garde que l'on gère. */
+function gardeIsp_(ctx, garde) {
+  const moiIsp = estIsp_(ctx.personne) && /^[1-4]$/.test(ctx.maGarde);
+  if (garde && peutGerer_(ctx, garde)) return String(garde);
+  if (moiIsp) return ctx.maGarde;
+  if (ctx.gere.length) return ctx.gere.indexOf(ctx.maGarde) >= 0 ? ctx.maGarde : ctx.gere[0];
+  throw new Error('Réservé aux infirmiers (ISP) et aux chefs de garde.');
+}
+
+/** Créneaux à venir de la garde, avec les ISP disponibles. */
+function apiIsp(jeton, garde) {
+  const ctx = contexte_(jeton);
+  garde = gardeIsp_(ctx, garde);
+  const chef = peutGerer_(ctx, garde);
+  const fin = ajouterJours(ctx.aujourdhui, HORIZON_JOURS);
+  const creneaux = ctx.planning.creneaux.filter(function (c) { return c.garde === garde && c.cle >= ctx.aujourdhui && c.cle <= fin; }).map(function (c) {
+    const j = jourSemaine(c.cle);
+    return { id: c.garde + '|' + c.cle + '|' + c.type, cle: c.cle, jourCourt: JOURS_COURTS[j], jourNum: c.cle.slice(8, 10),
+      mois: MOIS[Number(c.cle.slice(5, 7)) - 1].slice(0, 4).toLowerCase() + '.',
+      libelle: LIB_TYPE[c.type] + (c.ferie ? ' · ' + c.ferie : c.weekend ? ' · week-end' : ''), horaire: hh(c.debut) + ' – ' + hh(c.fin),
+      presents: c.isp.map(function (x) {
+        return { nom: x.nom, ligne: x.ligne, moi: cleNom(x.nom) === cleNom(ctx.nom), partiel: (x.d > c.debut || x.f < c.fin) ? hh(x.d) + ' – ' + hh(x.f) : '' };
+      }) };
+  });
+  const infirmiers = chef ? Object.keys(ctx.d.personnes).map(function (k) { return ctx.d.personnes[k]; })
+    .filter(function (p) { return estIsp_(p) && p.disponible; })
+    .sort(function (a, b) { return (a.garde === garde ? 0 : 1) - (b.garde === garde ? 0 : 1) || (a.nom < b.nom ? -1 : 1); })
+    .map(function (p) { return { nom: p.nom, garde: p.garde }; }) : [];
+  return { garde: garde, couleur: ctx.d.gardes[garde].couleur, chef: chef, moiIsp: estIsp_(ctx.personne), nom: ctx.nom,
+    gardesGerees: ctx.gere.filter(function (g) { return ctx.actives.indexOf(g) >= 0; }), creneaux: creneaux, infirmiers: infirmiers };
+}
+
+/** Met un ISP sur un créneau (lui-même, ou n'importe quel ISP pour le chef de la garde). */
+function apiIspAjouter(jeton, id, nom) {
+  const lock = LockService.getDocumentLock();
+  if (!lock.tryLock(25000)) throw new Error('Le planning est occupé, réessaie dans quelques secondes.');
+  try {
+    const ctx = contexte_(jeton);
+    const parts = String(id).split('|');
+    const c = ctx.planning.creneaux.filter(function (x) { return x.garde === parts[0] && x.cle === parts[1] && x.type === parts[2]; })[0];
+    if (!c) throw new Error('Cette garde n\'existe pas (ou plus).');
+    if (c.cle < ctx.aujourdhui) throw new Error('Cette garde est passée.');
+    const chef = peutGerer_(ctx, c.garde);
+    nom = nettoyer(nom || ctx.nom);
+    const p = ctx.d.personnes[cleNom(nom)];
+    if (!p || !estIsp_(p)) throw new Error(nom + ' n\'est pas ISP dans l\'effectif.');
+    if (!chef && !(cleNom(nom) === cleNom(ctx.nom) && p.garde === c.garde)) throw new Error('Tu peux te mettre disponible sur les gardes de ta garde. Pour une autre, demande à son chef de garde.');
+    if (indisponible_(ctx.d, p.nom, c.cle)) throw new Error(p.nom + ' est déclaré(e) indisponible ce jour-là.');
+    if (c.isp.some(function (x) { return cleNom(x.nom) === cleNom(p.nom); })) throw new Error(p.nom + ' est déjà sur cette garde.');
+    const ferie = (ctx.d.calendrier.filter(function (x) { return x.cle === c.cle && x.garde === c.garde; })[0] || {}).ferie || '';
+    const sh = feuille(ctx.ss, ONGLET.REMP);
+    const ligne = Math.max(sh.getLastRow(), 1) + 1;
+    sh.getRange(ligne, 1, 1, ENTETE_REMP.length).setNumberFormat('@').setValues([[
+      libelleDate(c.cle, ferie, c.garde), c.garde, LIB_TYPE[c.type], ISP_DISPO, p.nom, '', '',
+      'via appli · ' + Utilities.formatDate(new Date(), ctx.d.tz, 'dd/MM HH:mm'), '', ctx.nom, '',
+    ]]);
+    demanderRecalcul_([c.mois], true);
+    const quand = JOURS_COURTS[jourSemaine(c.cle)].toLowerCase() + ' ' + c.cle.slice(8, 10) + '/' + c.cle.slice(5, 7) + ' · ' + LIB_TYPE[c.type].toLowerCase() + ' ' + hh(c.debut) + ' – ' + hh(c.fin);
+    if (!chef) notifier_(ctx, c.garde, '[Garde ' + c.garde + '] 🩺 ISP disponible : ' + nomCourt(p.nom) + ' · ' + quand,
+      '<p><b>' + echapper_(p.nom) + '</b> (ISP) se met disponible sur la garde du <b>' + echapper_(quand) + '</b>.</p>');
+    else journaliser(ctx.ss, ctx.nom, c.garde, p.nom, 'ISP ajouté : ' + quand);
+    return { ok: true, quand: quand };
+  } finally { lock.releaseLock(); }
+}
+
+/** Retire un ISP d'un créneau (l'infirmier lui-même, ou le chef de la garde). */
+function apiIspRetirer(jeton, ligne) {
+  const lock = LockService.getDocumentLock();
+  if (!lock.tryLock(25000)) throw new Error('Le planning est occupé, réessaie dans quelques secondes.');
+  try {
+    const ctx = contexte_(jeton);
+    const r = ctx.d.remplacements.filter(function (x) { return x.ligne === ligne && x.isp; })[0];
+    if (!r) throw new Error('Cette disponibilité n\'existe plus, recharge la page.');
+    const chef = peutGerer_(ctx, r.garde);
+    if (!chef && cleNom(r.remplacant) !== cleNom(ctx.nom)) throw new Error('Tu ne peux retirer que tes propres disponibilités.');
+    feuille(ctx.ss, ONGLET.REMP).deleteRow(ligne);
+    demanderRecalcul_([r.cle.slice(0, 7), ajouterJours(r.cle, 2).slice(0, 7)], true);
+    const quand = libelleDate(r.cle, '', '').replace(/^\S+ /, '') + ' · ' + (LIB_TYPE[r.creneau] || '').toLowerCase();
+    if (!chef) notifier_(ctx, r.garde, '[Garde ' + r.garde + '] 🩺 ISP plus disponible : ' + nomCourt(r.remplacant) + ' · ' + quand,
+      '<p><b>' + echapper_(r.remplacant) + '</b> (ISP) n\'est plus disponible le ' + echapper_(quand) + '.</p>');
+    else journaliser(ctx.ss, ctx.nom, r.garde, r.remplacant, 'ISP retiré : ' + quand);
+    return { ok: true };
+  } finally { lock.releaseLock(); }
 }
 
 // ======================= API : vie de l'équipe ====================
@@ -1226,15 +1322,15 @@ function agendaIcs_(jeton) {
   try { ctx = contexte_(jeton); } catch (err) {
     return calendrierIcs_('Mes gardes · lien invalide', []);
   }
-  const LIB = { POSTE: 'Garde postée', AST1: 'AST 1', AST2: 'AST 2', AST3: 'AST 3', STAG: 'Stagiaire' };
-  const ENG = { POSTE: ' (en caserne)', AST1: '', AST2: '', AST3: '', STAG: '' };
+  const LIB = { POSTE: 'Garde postée', AST1: 'AST 1', AST2: 'AST 2', AST3: 'AST 3', STAG: 'Stagiaire', ISP: 'ISP' };
+  const ENG = { POSTE: ' (en caserne)', AST1: '', AST2: '', AST3: '', STAG: '', ISP: '' };
   const depuis = ajouterJours(ctx.aujourdhui, -31);
   const evs = [];
   ctx.planning.creneaux.forEach(function (c) {
     if (c.cle < depuis) return;
     rolesDe_(c, ctx.nom).forEach(function (r, j) {
       const autre = ctx.maGarde && c.garde !== ctx.maGarde ? ' · G' + c.garde : '';
-      const titre = (r.role === 'POSTE' ? '🟡 ' : '🚒 ') + LIB[r.role] + ' · ' + LIB_TYPE[c.type] + (c.ferie ? ' · ' + c.ferie : '') + autre;
+      const titre = (r.role === 'POSTE' ? '🟡 ' : r.role === 'ISP' ? '🩺 ' : '🚒 ') + LIB[r.role] + ' · ' + LIB_TYPE[c.type] + (c.ferie ? ' · ' + c.ferie : '') + autre;
       const avec = [];
       c.positions.forEach(function (p) {
         if (p.role !== r.role) return;
@@ -1242,7 +1338,7 @@ function agendaIcs_(jeton) {
       });
       const desc = 'Garde ' + c.garde + ' · ' + hh(r.d) + ' – ' + hh(r.f) + '\nTu es en ' + LIB[r.role] + ENG[r.role] +
         (avec.length ? '\nAvec : ' + avec.join(', ') : '') + '\nEngins : ' + enginsDe_(c).texte +
-        '\n\nUne absence ? Déclare-la dans l\'appli.';
+        (r.role === 'ISP' ? '\n\nPlus disponible ? Retire-toi dans l\'appli (🩺 Disponibilités ISP).' : '\n\nUne absence ? Déclare-la dans l\'appli.');
       evs.push(evenementIcs_('g' + c.garde + '-' + c.cle + '-' + c.type + '-' + r.role + '-' + j, c.cle, r.d, r.f, titre, desc));
     });
   });
