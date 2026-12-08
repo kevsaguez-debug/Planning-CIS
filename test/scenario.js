@@ -430,6 +430,52 @@ test('armement : tous les présents, FPTSR d\'abord, puis VSAV ; place vide en r
   assert.strictEqual(jan.st[15 + ':' + (col + 1)].bg, '#fce1df', 'en rouge');
 });
 
+test('indisponibilité sur une période (arrêt) : absences créées, plus proposé en remplacement, écourter, prolonger, supprimer', () => {
+  const nom = 'GUERNION Yohan'; // garde 4, trinôme Christophe
+  const avant = G.lireDonnees(ss).remplacements.length;
+  const r = G.apiDeclarerIndispo(KEV, nom, '2027-01-10', '2027-01-31');
+  assert(r.n > 3, 'plusieurs gardes à remplacer : ' + r.n);
+  let d = planning().d;
+  const siennes = d.remplacements.filter(x => x.titulaire === nom);
+  assert.strictEqual(siennes.length, r.n);
+  assert(siennes.every(x => x.cle >= '2027-01-10' && x.cle <= '2027-01-31' && x.garde === '4' && x.statut.join(' ').includes('⛔')), 'non remplacées');
+  assert.strictEqual(d.remplacements.length, avant + r.n);
+  assert.strictEqual(ss.getSheetByName('Indisponibilités').getLastRow(), 2);
+  assert(!JSON.stringify(ss.getSheetByName('Indisponibilités').v).match(/maladie/i), 'aucun motif noté');
+  assert.throws(() => G.apiDeclarerIndispo(KEV, nom, '2027-01-20', '2027-02-05'), /déjà une indisponibilité/);
+  // plus proposé comme remplaçant ni comme renfort ces jours-là
+  const g1 = G.apiGardesADeclarer(KEV, true, '1').find(x => x.cle >= '2027-01-10' && x.cle <= '2027-01-31');
+  const c = G.apiCandidats(KEV, g1.id, G.apiPersonnesDeGarde(KEV, g1.id)[0]);
+  assert(!c.egaux.concat(c.autres).some(x => x.nom === nom), 'pas proposé en remplacement');
+  assert.throws(() => G.apiDeclarer(KEV, { id: g1.id, absent: G.apiPersonnesDeGarde(KEV, g1.id)[0], remplacant: nom }), /indisponible/);
+  // fiche : la période apparaît
+  const f = G.apiAgent(KEV, nom);
+  assert.strictEqual(f.indispos.length, 1);
+  // écourter : retour le 20 → les absences après le 19 disparaissent
+  const ligne = f.indispos[0].ligne;
+  const m1 = G.apiModifierIndispo(KEV, ligne, '2027-01-19');
+  assert(/absence\(s\) retirée\(s\)/.test(m1.message));
+  d = G.lireDonnees(ss);
+  assert(d.remplacements.filter(x => x.titulaire === nom).every(x => x.cle <= '2027-01-19'));
+  const n19 = d.remplacements.filter(x => x.titulaire === nom).length;
+  // prolonger jusqu'au 15/02
+  const m2 = G.apiModifierIndispo(KEV, ligne, '2027-02-15');
+  assert(/Prolongée/.test(m2.message));
+  d = G.lireDonnees(ss);
+  assert(d.remplacements.filter(x => x.titulaire === nom).length > n19);
+  assert.strictEqual(d.indispos[0].au, '2027-02-15');
+  // un remplaçant trouvé est conservé à la suppression
+  const sh = ss.getSheetByName('Remplacements');
+  const l = d.remplacements.find(x => x.titulaire === nom).ligne;
+  sh.getRange(l, 5).setValue('BROYER Emilien');
+  const m3 = G.apiModifierIndispo(KEV, ligne, '');
+  assert(/1 remplacement\(s\) déjà trouvé\(s\) conservé\(s\)/.test(m3.message), m3.message);
+  d = G.lireDonnees(ss);
+  assert.strictEqual(d.remplacements.filter(x => x.titulaire === nom).length, 1);
+  assert.strictEqual(d.indispos.length, 0);
+  assert.throws(() => G.apiDeclarerIndispo(BOSSET, nom, '2027-01-10', '2027-01-12'), /garde que tu gères/);
+});
+
 test('un tableur par garde : ses mois, ses remplacements, rien des autres', () => {
   G.creerTableursGarde();
   const gardesSh = ss.getSheetByName('Gardes');

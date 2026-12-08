@@ -633,11 +633,45 @@
     h += '<div class="case' + (f.stagiaire ? ' on' : '') + '" role="checkbox" aria-checked="' + !!f.stagiaire + '" tabindex="0" onclick="lireChamps();S.fiche.stagiaire=!S.fiche.stagiaire;dessinerFiche(true)"><span class="coche">' + (f.stagiaire ? ICONE.coche : '') + '</span>Stagiaire (pas compté dans l\'armement)</div>';
     h += '<label class="champ">Remarque<input type="text" id="f_remarque" value="' + esc(f.remarque) + '" placeholder="ex. formation COD2 prévue en mai"></label>';
     if (f.trinomes && f.trinomes.length) h += '<div class="carte det" style="font-size:14px">Trinôme : ' + f.trinomes.map(esc).join('<br>') + '</div>';
+    if (!f.nouveau) {
+      h += '<div class="etiquette">Indisponibilité (arrêt, blessure…)</div>';
+      (f.indispos || []).forEach(function (x) {
+        h += '<div class="carte" style="display:flex;flex-direction:column;gap:8px' + (x.enCours ? ';border-left:5px solid #c5221f' : '') + '">' +
+          '<b>' + (x.enCours ? 'En cours · ' : '') + 'du ' + esc(jourFr(x.du)) + ' au ' + esc(jourFr(x.au)) + '</b>' +
+          '<div style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap"><label class="champ" style="flex:1 1 150px">Dernier jour d\'indisponibilité<input type="date" id="fin_' + x.ligne + '" value="' + esc(x.au) + '" min="' + esc(x.du) + '"></label>' +
+          '<button class="btn btn-petit" style="width:auto;padding:0 14px" onclick="modifierIndispo(' + x.ligne + ',true)">Changer la fin</button>' +
+          '<button class="btn btn-petit btn-blanc" style="width:auto;padding:0 14px" onclick="modifierIndispo(' + x.ligne + ',false)">Supprimer</button></div></div>';
+      });
+      h += '<div class="carte" style="display:flex;flex-direction:column;gap:8px"><div class="grille2">' +
+        '<label class="champ">Du<input type="date" id="i_du" value="' + esc(S.eq.aujourdhui) + '"></label>' +
+        '<label class="champ">Au (même approximatif)<input type="date" id="i_au"></label></div>' +
+        '<button class="btn btn-petit" onclick="declarerIndispo()">Déclarer indisponible</button>' +
+        '<div class="det">Ses gardes de la période passent « à remplacer » (tableau de bord), et il/elle n\'est plus proposé(e) en remplacement ou en renfort ces jours-là. Le motif n\'est pas demandé.</div></div>';
+    }
     if (f.mouvements && f.mouvements.length) h += '<div class="avert">Prévu : ' + f.mouvements.map(function (m) { return esc(m.date + ' · ' + m.champ + ' → ' + m.valeur); }).join('<br>') + '</div>';
     h += '</div><div class="bas"><button class="btn btn-rouge" onclick="enregistrerFiche()">' + (f.nouveau ? 'Ajouter à l\'effectif' : 'Enregistrer') + '</button>' +
       (!f.nouveau ? '<button class="btn btn-blanc" onclick="lienAgent(' + js(f.nom) + ',false)">📱 Envoyer son lien de l\'appli</button>' : '') + '</div>';
     app.innerHTML = h;
     if (garderScroll) window.scrollTo(0, y);
+  }
+  function jourFr(k) { return k.slice(8, 10) + '/' + k.slice(5, 7) + '/' + k.slice(0, 4); }
+  function declarerIndispo() {
+    var du = document.getElementById('i_du').value, au = document.getElementById('i_au').value;
+    if (!du || !au) { alert('Indique le premier et le dernier jour (la fin peut être changée plus tard).'); return; }
+    var nom = S.fiche.nom;
+    charge('Enregistrement et mise à jour du planning…');
+    api('apiDeclarerIndispo', [nom, du, au], function (r) {
+      alert(r.n ? r.n + ' garde(s) à remplacer :\n' + r.gardes.join('\n') + '\n\nRetrouve-les dans le tableau de bord.' : 'Enregistré. Aucune garde de son trinôme sur la période.');
+      fiche(nom);
+    });
+  }
+  function modifierIndispo(ligne, changer) {
+    var fin = changer ? document.getElementById('fin_' + ligne).value : '';
+    if (changer && !fin) { alert('Choisis le dernier jour.'); return; }
+    if (!changer && !confirm('Supprimer cette indisponibilité ? Les absences non remplacées de la période seront retirées.')) return;
+    var nom = S.fiche.nom;
+    charge('Mise à jour du planning…');
+    api('apiModifierIndispo', [ligne, fin], function (r) { alert(r.message); fiche(nom); });
   }
   function enregistrerFiche() {
     lireChamps();

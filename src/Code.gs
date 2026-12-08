@@ -23,6 +23,7 @@ const ONGLET = {
   CAL: 'Calendrier',
   REMP: 'Remplacements',
   MVT: 'Mouvements',
+  INDISPO: 'Indisponibilités',
   HIST: 'Historique',
   CPT: 'Compteurs',
   NOTICE: '📱 Mode d\'emploi',
@@ -106,6 +107,7 @@ const ENTETE_EFFECTIF = ['Garde', 'Grade', 'Nom', 'Permis', 'Fonction', 'Stagiai
 const ENTETE_GARDES = ['Garde', 'Active', 'Couleur', 'Chef de garde', 'Adjoint', 'Stagiaire par défaut',
   'AST1 le mardi', 'AST1 le mercredi', 'AST1 le jeudi', 'AST1 du 1er lundi\n(puis tourne)', 'AST1 du 1er week-end\n(puis tourne)', 'Notifications e-mail', 'Planning jusqu\'au', 'Tableur de la garde'];
 const ENTETE_TRI = ['Garde', 'À partir du', 'Trinôme', 'Nom affiché', 'Membre 1 (chef d\'agrès)', 'Membre 2', 'Membre 3'];
+const ENTETE_INDISPO = ['Agent', 'Garde', 'Du', 'Au', 'Saisi par', 'Saisi le'];
 const ENTETE_MVT = ['Date d\'effet', 'Agent', 'Changement', 'Nouvelle valeur', 'Saisi par', 'Saisi le', 'Appliqué le'];
 const CHAMPS_MVT = { 'Garde': 1, 'Grade': 2, 'Permis': 4, 'Fonction': 5, 'Stagiaire': 6 };
 const ENTETE_HIST = ['Date', 'Par', 'Garde', 'Agent', 'Modification'];
@@ -684,6 +686,17 @@ function lireDonnees(ss) {
   }
 
   // Mouvements planifiés
+  // Indisponibilités (arrêt, blessure… : le motif n'est pas noté)
+  d.indispos = [];
+  const ind = ss.getSheetByName(ONGLET.INDISPO);
+  if (ind) {
+    const v = ind.getDataRange().getValues();
+    for (let i = 1; i < v.length; i++) {
+      const du = cleDate(v[i][2], tz), au = cleDate(v[i][3], tz) || du;
+      if (v[i][0] && du) d.indispos.push({ ligne: i + 1, agent: nettoyer(v[i][0]), garde: String(v[i][1] || ''), du: du, au: au, par: nettoyer(v[i][4]) });
+    }
+  }
+
   d.mouvements = [];
   const mv = ss.getSheetByName(ONGLET.MVT);
   if (mv) {
@@ -695,6 +708,12 @@ function lireDonnees(ss) {
     }
   }
   return d;
+}
+
+/** L'agent est-il déclaré indisponible ce jour-là ? */
+function indisponible_(d, nom, cle) {
+  const k = cleNom(nom);
+  return (d.indispos || []).some(function (x) { return cleNom(x.agent) === k && x.du <= cle && cle <= x.au; });
 }
 
 /** « 2 », 2, « Garde 2 », « G2 » -> '2' ; sinon ''. */
@@ -915,6 +934,7 @@ function appliquerRemplacements(planning, d) {
     r.debut = deb; r.fin = fin;
     const cibles = (parDate[r.garde + '|' + r.cle] || []).filter(function (c) { return c.debut < fin && deb < c.fin; });
     if (!cibles.length) { r.statut.push('⚠ la garde ' + r.garde + ' n\'est pas de garde ce jour-là : vérifier la date'); return; }
+    if (r.remplacant && indisponible_(d, r.remplacant, r.cle)) r.statut.push('⚠ ' + nomCourt(r.remplacant) + ' est indisponible ce jour-là');
 
     if (r.renfort) { appliquerRenfort_(r, cibles, deb, fin, d); return; }
     if (!r.titulaire) { // stagiaire en plus

@@ -403,7 +403,7 @@ function apiCandidats(jeton, id, absent) {
   const egaux = [], autres = [];
   Object.keys(ctx.d.personnes).sort().forEach(function (k) {
     const p = ctx.d.personnes[k];
-    if (pris[k] || k === cleNom(absent) || !p.disponible) return;
+    if (pris[k] || k === cleNom(absent) || !p.disponible || indisponible_(ctx.d, p.nom, g.cle)) return;
     if (estStagiaire !== !!p.stagiaire) return;
     if (estStagiaire) { egaux.push({ nom: p.nom, info: personneInfo_(ctx.d, p.nom) }); return; }
     const manque = pa ? competencesManquantes(pa, p) : [];
@@ -440,6 +440,7 @@ function apiDeclarer(jeton, data) {
     if (!g.creneaux.some(function (c) { return rolesDe_(c, absent).length; })) throw new Error(absent + ' n\'est pas de garde sur ce créneau.');
     const remplacant = nettoyer(data.remplacant || '');
     if (remplacant && !ctx.d.personnes[cleNom(remplacant)]) throw new Error('Remplaçant inconnu.');
+    if (remplacant && indisponible_(ctx.d, remplacant, g.cle)) throw new Error(remplacant + ' est déclaré(e) indisponible ce jour-là.');
     const partiel = data.debut !== null && data.debut !== undefined && (data.debut > g.debut || data.fin < g.fin);
     const fmt = function (h) { const x = ((h % 24) + 24) % 24; return pad2(Math.floor(x)) + ':' + pad2(Math.round((x % 1) * 60)); };
     const ferie = (ctx.d.calendrier.filter(function (x) { return x.cle === g.cle && x.garde === g.garde; })[0] || {}).ferie || '';
@@ -591,6 +592,7 @@ function bornesAbsolues_(cle, debut, fin) {
   return [j * 24 + debut, j * 24 + fin];
 }
 function estPris_(ctx, nom, cle, debut, fin) {
+  if (indisponible_(ctx.d, nom, cle)) return true;
   const b = bornesAbsolues_(cle, debut, fin);
   return ctx.planning.creneaux.some(function (c) {
     const x = bornesAbsolues_(c.cle, c.debut, c.fin);
@@ -822,8 +824,135 @@ function apiAgent(jeton, nom) {
   });
   return { nom: p.nom, garde: p.garde, grade: p.grade, permis: p.permis, fonction: p.fonction, stagiaire: p.stagiaire,
     remarque: p.remarque, comps: ORDRE_CASES.reduce(function (o, c) { o[c] = !!p.comps[c]; return o; }, {}),
-    trinomes: tri, mouvements: ctx.d.mouvements.filter(function (m) { return !m.applique && cleNom(m.agent) === cleNom(p.nom); })
+    trinomes: tri,
+    indispos: ctx.d.indispos.filter(function (x) { return cleNom(x.agent) === cleNom(p.nom) && x.au >= ajouterJours(ctx.aujourdhui, -31); })
+      .map(function (x) { return { ligne: x.ligne, du: x.du, au: x.au, enCours: x.du <= ctx.aujourdhui && ctx.aujourdhui <= x.au }; }),
+    mouvements: ctx.d.mouvements.filter(function (m) { return !m.applique && cleNom(m.agent) === cleNom(p.nom); })
       .map(function (m) { return { ligne: m.ligne, date: m.cle ? m.cle.split('-').reverse().join('/') : '?', champ: m.champ, valeur: m.valeur }; }) };
+}
+
+// ======================= INDISPONIBILITÉS ==========================
+//
+// Arrêt maladie, blessure, indisponibilité : le chef saisit une période sur la fiche de l'agent.
+// Chaque garde de l'agent dans la période devient une absence « pas encore remplacé » (onglet Remplacements),
+// et l'agent n'est plus proposé comme remplaçant ou renfort ces jours-là. Le motif n'est jamais noté.
+
+const TAG_INDISPO = 'indisponible du ';
+
+function feuilleIndispo_(ss) {
+  let sh = ss.getSheetByName(ONGLET.INDISPO);
+  if (!sh) {
+    sh = ss.insertSheet(ONGLET.INDISPO, ss.getSheets().length);
+    sh.getRange(1, 1, 1, ENTETE_INDISPO.length).setValues([ENTETE_INDISPO]).setFontWeight('bold').setBackground('#d9d9d9');
+    sh.setFrozenRows(1);
+    sh.setColumnWidth(1, 220);
+    sh.getRange(1, 1).setNote('Saisi depuis l\'appli (fiche de l\'agent). Le motif n\'est pas noté. Les gardes de la période sont dans Remplacements.');
+  }
+  return sh;
+}
+
+function jj_(k) { return k.slice(8, 10) + '/' + k.slice(5, 7); }
+
+/** Ajoute dans Remplacements une absence pour chaque garde de « nom » entre du et au (s'il y est encore de garde). */
+function absencesPeriode_(ctx, nom, du, au, etiquette) {
+  const groupes = {}, ordre = [];
+  ctx.planning.creneaux.forEach(function (c) {
+    if (c.cle < du || c.cle > au || !rolesDe_(c, nom).length) return;
+    const nature = c.type === 'NUIT' ? 'Nuit' : 'Jour';
+    const id = c.garde + '|' + c.cle + '|' + nature;
+    if (!groupes[id]) { groupes[id] = { garde: c.garde, cle: c.cle, nature: nature, ferie: c.ferie, mois: [] }; ordre.push(id); }
+    if (groupes[id].mois.indexOf(c.mois) < 0) groupes[id].mois.push(c.mois);
+  });
+  if (!ordre.length) return { n: 0, mois: [], gardes: [] };
+  const quand = Utilities.formatDate(new Date(), ctx.d.tz, 'dd/MM HH:mm');
+  const lignes = ordre.map(function (id) {
+    const g = groupes[id];
+    return [libelleDate(g.cle, g.ferie || '', g.garde), g.garde, g.nature, nom, '', '', '', etiquette + ' · via appli · ' + quand, '', ctx.nom, ''];
+  });
+  const sh = feuille(ctx.ss, ONGLET.REMP);
+  sh.getRange(Math.max(sh.getLastRow(), 1) + 1, 1, lignes.length, ENTETE_REMP.length).setNumberFormat('@').setValues(lignes);
+  const mois = [];
+  ordre.forEach(function (id) { groupes[id].mois.concat([groupes[id].cle.slice(0, 7)]).forEach(function (m) { if (mois.indexOf(m) < 0) mois.push(m); }); });
+  return { n: ordre.length, mois: mois, gardes: ordre.map(function (id) { const g = groupes[id]; return JOURS_COURTS[jourSemaine(g.cle)] + ' ' + jj_(g.cle) + ' ' + g.nature.toLowerCase(); }) };
+}
+
+/** Retire les absences « indisponible » de nom encore non remplacées après « apres » (exclu). Retourne {n, gardees, mois}. */
+function retirerAbsencesPeriode_(ctx, nom, du, au, apres) {
+  const sh = feuille(ctx.ss, ONGLET.REMP);
+  const v = sh.getDataRange().getValues();
+  const suppr = [], mois = [];
+  let gardees = 0;
+  for (let i = 1; i < v.length; i++) {
+    const k = cleDate(v[i][0], ctx.d.tz);
+    if (!k || k < du || k > au || k <= apres) continue;
+    if (cleNom(nettoyer(v[i][COL_REMP.absent - 1])) !== cleNom(nom) || String(v[i][COL_REMP.commentaire - 1]).indexOf(TAG_INDISPO) < 0) continue;
+    if (nettoyer(v[i][COL_REMP.remplacant - 1])) { gardees++; continue; }
+    suppr.push(i + 1);
+    if (mois.indexOf(k.slice(0, 7)) < 0) mois.push(k.slice(0, 7));
+  }
+  suppr.reverse().forEach(function (l) { sh.deleteRow(l); });
+  return { n: suppr.length, gardees: gardees, mois: mois };
+}
+
+/** Déclare une indisponibilité (arrêt, blessure…) de nom, du → au (dates yyyy-mm-dd). */
+function apiDeclarerIndispo(jeton, nom, du, au) {
+  const lock = LockService.getDocumentLock();
+  if (!lock.tryLock(25000)) throw new Error('Le planning est occupé, réessaie dans quelques secondes.');
+  try {
+    const ctx = contexte_(jeton);
+    const p = agentGerable_(ctx, nom);
+    du = cleDate(du, ctx.d.tz); au = cleDate(au, ctx.d.tz);
+    if (!du || !au) throw new Error('Indique la date de début et la date de fin (même approximative, tu pourras la changer).');
+    if (au < du) throw new Error('La date de fin est avant la date de début.');
+    if (ctx.d.indispos.some(function (x) { return cleNom(x.agent) === cleNom(p.nom) && x.du <= au && du <= x.au; })) throw new Error(p.nom + ' a déjà une indisponibilité sur cette période : modifie-la plutôt.');
+    feuilleIndispo_(ctx.ss).appendRow([p.nom, p.garde, dateMidi(du), dateMidi(au), ctx.nom, new Date()]);
+    const etiquette = TAG_INDISPO + jj_(du) + ' au ' + jj_(au);
+    const r = absencesPeriode_(ctx, p.nom, du, au, etiquette);
+    journaliser(ctx.ss, ctx.nom, p.garde, p.nom, 'Indisponible du ' + jj_(du) + ' au ' + jj_(au) + ' · ' + r.n + ' garde(s) à remplacer');
+    genererSansVerrou(ctx.ss, r.mois.length ? r.mois : [du.slice(0, 7)]);
+    if (/^[1-4]$/.test(p.garde)) notifier_(ctx, p.garde, '[Garde ' + p.garde + '] ' + nomCourt(p.nom) + ' indisponible du ' + jj_(du) + ' au ' + jj_(au) + (r.n ? ' · ' + r.n + ' garde(s) à remplacer' : ''),
+      '<p><b>' + echapper_(p.nom) + '</b> est indisponible du <b>' + jj_(du) + '</b> au <b>' + jj_(au) + '</b>.</p>' +
+      (r.n ? '<p>Gardes à remplacer :<br>' + r.gardes.map(echapper_).join('<br>') + '</p>' : '<p>Aucune garde de son trinôme sur la période.</p>') +
+      '<p style="color:#777">Saisi par ' + echapper_(ctx.nom) + '.</p>');
+    return { ok: true, n: r.n, gardes: r.gardes };
+  } finally { lock.releaseLock(); }
+}
+
+/** Change la fin d'une indisponibilité (écourter ou prolonger), ou la supprime (fin vide). */
+function apiModifierIndispo(jeton, ligne, nouvelleFin) {
+  const lock = LockService.getDocumentLock();
+  if (!lock.tryLock(25000)) throw new Error('Le planning est occupé, réessaie dans quelques secondes.');
+  try {
+    const ctx = contexte_(jeton);
+    const x = ctx.d.indispos.filter(function (i) { return i.ligne === ligne; })[0];
+    if (!x) throw new Error('Cette indisponibilité n\'existe plus.');
+    const p = agentGerable_(ctx, x.agent);
+    const sh = feuilleIndispo_(ctx.ss);
+    let msg, mois = [];
+    if (!nouvelleFin) {
+      const r = retirerAbsencesPeriode_(ctx, p.nom, x.du, x.au, '0000-00-00');
+      sh.deleteRow(ligne);
+      mois = r.mois;
+      msg = 'Indisponibilité supprimée · ' + r.n + ' absence(s) retirée(s)' + (r.gardees ? ' · ' + r.gardees + ' remplacement(s) déjà trouvé(s) conservé(s) : à annuler à la main si besoin' : '');
+    } else {
+      const fin = cleDate(nouvelleFin, ctx.d.tz);
+      if (!fin || fin < x.du) throw new Error('Date de fin invalide.');
+      sh.getRange(ligne, 4).setValue(dateMidi(fin));
+      if (fin < x.au) {
+        const r = retirerAbsencesPeriode_(ctx, p.nom, x.du, x.au, fin);
+        mois = r.mois;
+        msg = 'Retour le ' + jj_(ajouterJours(fin, 1)) + ' · ' + r.n + ' absence(s) retirée(s)' + (r.gardees ? ' · ' + r.gardees + ' remplacement(s) déjà trouvé(s) conservé(s) : à annuler à la main si besoin' : '');
+      } else {
+        const r = absencesPeriode_(ctx, p.nom, ajouterJours(x.au, 1), fin, TAG_INDISPO + jj_(x.du) + ' au ' + jj_(fin));
+        mois = r.mois;
+        msg = 'Prolongée jusqu\'au ' + jj_(fin) + ' · ' + r.n + ' garde(s) de plus à remplacer';
+      }
+    }
+    journaliser(ctx.ss, ctx.nom, p.garde, p.nom, msg);
+    genererSansVerrou(ctx.ss, mois.length ? mois : [x.du.slice(0, 7)]);
+    if (/^[1-4]$/.test(p.garde)) notifier_(ctx, p.garde, '[Garde ' + p.garde + '] ' + nomCourt(p.nom) + ' · ' + msg, '<p><b>' + echapper_(p.nom) + '</b> : ' + echapper_(msg) + '.</p><p style="color:#777">Par ' + echapper_(ctx.nom) + '.</p>');
+    return { ok: true, message: msg };
+  } finally { lock.releaseLock(); }
 }
 
 function premiereLigneLibre_(sh, col) {
