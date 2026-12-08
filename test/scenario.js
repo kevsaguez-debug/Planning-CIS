@@ -418,8 +418,11 @@ test('armement : tous les présents, FPTSR d\'abord, puis VSAV ; place vide en r
   // G2, dim. 10/01 matin : postés Rion/Paquelier/Gonnard + AST1 Gigante/Dussoulier/Bonnet = FPTSR ; restent Boyat, Guillot
   const c = pN.creneaux.find(c => c.garde === '2' && c.cle === '2027-01-10' && c.type === 'MATIN');
   assert.strictEqual(c.couverture.FPTSR, true, 'FPTSR armé');
-  assert.strictEqual(c.couverture.VSAV, false, 'VSAV non armé');
-  assert.deepStrictEqual(Array.from(c.couverture.messages), ['VSAV : effectif 2/3']);
+  assert.strictEqual(c.couverture.VSAV, false, 'pas de VSAV en même temps');
+  assert.strictEqual(GN.enginsDe_(c).texte, 'FPTSR ou VSAV (pas les deux)');
+  assert.deepStrictEqual(Array.from(c.couverture.messages), ['FPTSR + VSAV : effectif 8/9']);
+  const sam = pN.creneaux.find(c => c.garde === '2' && c.cle === '2027-01-09' && c.type === 'JOUR');
+  assert.strictEqual(GN.enginsDe_(sam).texte, 'FPTSR ou VSAV (pas les deux)', 'samedi jour aussi');
   GN.genererTout();
   const jan = ssN.getSheetByName('Janvier 2027');
   const col = jan.v[2].findIndex((x, j) => /Dim\. 10\/01/.test(x) && /matin/i.test(jan.v[3][j]));

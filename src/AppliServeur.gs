@@ -297,10 +297,10 @@ function detailCreneau_(c) {
     if (code === 'STAG') c.renforts.forEach(function (x) { lignes.push({ texte: x.nom, etat: 'normal', detail: (x.d > c.debut || x.f < c.fin) ? hh(x.d) + ' – ' + hh(x.f) : 'en plus' }); });
     if (lignes.length || code === 'STAG') blocs.push({ code: code, titre: titre, sous: sous, lignes: lignes });
   };
-  if (c.poste !== null) bloc('POSTE', 'GARDE POSTÉE', 'VSAV 4 min');
-  bloc('AST1', 'AST 1', 'FPTSR');
-  bloc('AST2', 'AST 2', 'FPTSR');
-  if (c.poste === null) bloc('AST3', 'AST 3', 'VSAV ou EPC');
+  if (c.poste !== null) bloc('POSTE', 'GARDE POSTÉE', 'en caserne');
+  bloc('AST1', 'AST 1', '');
+  bloc('AST2', 'AST 2', '');
+  if (c.poste === null) bloc('AST3', 'AST 3', '');
   bloc('STAG', 'STAGIAIRE', '');
   return { type: c.type, onglet: LIB_TYPE[c.type] + ' · ' + hh(c.debut) + ' – ' + hh(c.fin), blocs: blocs, engins: enginsDe_(c) };
 }
@@ -621,7 +621,7 @@ function besoinsRenfort_(ctx, pourNom, gardeFiltre) {
     return !pourNom || !estPris_(ctx, pourNom, g.cle, g.debut, g.fin);
   }).map(function (g) {
     const j = jourSemaine(g.cle);
-    const LIB = { AST1: 'AST 1 (FPTSR)', AST2: 'AST 2 (FPTSR)', AST3: 'AST 3 (VSAV ou EPC)', POSTE: 'garde postée (VSAV)' };
+    const LIB = { AST1: 'AST 1', AST2: 'AST 2', AST3: 'AST 3', POSTE: 'garde postée' };
     return { id: g.id, garde: g.garde, couleur: ctx.d.gardes[g.garde].couleur, cle: g.cle,
       jourCourt: JOURS_COURTS[j], jourNum: g.cle.slice(8, 10), mois: MOIS[Number(g.cle.slice(5, 7)) - 1].slice(0, 4).toLowerCase() + '.',
       libelle: (g.nature === 'Nuit' ? (g.weekend ? 'Week-end · nuit' : 'Nuit') : (g.ferie ? 'Férié · jour' : 'Week-end · jour')),
@@ -1092,7 +1092,7 @@ function agendaIcs_(jeton) {
     return calendrierIcs_('Mes gardes · lien invalide', []);
   }
   const LIB = { POSTE: 'Garde postée', AST1: 'AST 1', AST2: 'AST 2', AST3: 'AST 3', STAG: 'Stagiaire' };
-  const ENG = { POSTE: ' (VSAV 4 min)', AST1: ' (FPTSR)', AST2: ' (FPTSR)', AST3: ' (VSAV ou EPC)', STAG: '' };
+  const ENG = { POSTE: ' (en caserne)', AST1: '', AST2: '', AST3: '', STAG: '' };
   const depuis = ajouterJours(ctx.aujourdhui, -31);
   const evs = [];
   ctx.planning.creneaux.forEach(function (c) {
