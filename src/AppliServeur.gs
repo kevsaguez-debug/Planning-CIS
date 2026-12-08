@@ -24,6 +24,10 @@ function doGet(e) {
   }
   const t = HtmlService.createTemplateFromFile('Appli');
   t.jeton = jeton;
+  // L'accueil part avec la page : un aller-retour de moins au démarrage.
+  let accueil = null;
+  try { if (jeton) accueil = apiAccueil(jeton); } catch (err) { accueil = null; }
+  t.accueilJson = JSON.stringify(accueil).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
   return t.evaluate()
     .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL)
     .setTitle('Gardes · CIS Pont-de-Veyle')
@@ -122,11 +126,12 @@ function contexte_(jeton) {
   const nom = tous[code];
   if (!nom) throw new Error('Lien inconnu ou expiré (code « ' + code.slice(0, 4) + '… »). Demande ton lien personnel à ton chef de garde.');
   const ss = classeur_();
-  let d = lireDonnees(ss);
+  let d = lireDonnees(ss, true);
   const auj = Utilities.formatDate(new Date(), d.tz, 'yyyy-MM-dd');
   if (d.mouvements.some(function (m) { return !m.applique && m.cle && m.cle <= auj; })) {
-    appliquerMouvementsDus(ss);
-    d = lireDonnees(ss);
+    if (appliquerMouvementsDus(ss)) demanderRecalcul_(null);
+    invaliderCache_();
+    d = lireDonnees(ss, true);
   }
   const planning = construirePlanning(d);
   appliquerRemplacements(planning, d);
@@ -451,7 +456,7 @@ function apiDeclarer(jeton, data) {
       partiel ? fmt(data.debut) : '', partiel ? fmt(data.fin) : '',
       'via appli · ' + Utilities.formatDate(new Date(), ctx.d.tz, 'dd/MM HH:mm'), '', ctx.nom, '',
     ]]);
-    genererSansVerrou(ctx.ss, [g.cle.slice(0, 7)].concat(g.creneaux.map(function (c) { return c.mois; })));
+    demanderRecalcul_([g.cle.slice(0, 7)].concat(g.creneaux.map(function (c) { return c.mois; })), true);
 
     ctx = contexte_(jeton);
     const r = ctx.d.remplacements.filter(function (x) { return x.ligne === ligne; })[0];
@@ -502,7 +507,7 @@ function apiAnnuler(jeton, ligne, cle, absent) {
     const moi = cleNom(r.par) === cleNom(ctx.nom) || cleNom(r.titulaire) === cleNom(ctx.nom) || (r.renfort && cleNom(r.remplacant) === cleNom(ctx.nom));
     if (!moi && !peutGerer_(ctx, r.garde)) throw new Error('Tu ne peux annuler que tes propres déclarations.');
     sh.deleteRow(ligne);
-    genererSansVerrou(ctx.ss, [cle.slice(0, 7), ajouterJours(cle, 2).slice(0, 7)]);
+    demanderRecalcul_([cle.slice(0, 7), ajouterJours(cle, 2).slice(0, 7)], true);
     if (r.renfort) return { ok: true };
     notifier_(ctx, r.garde, '[Garde ' + r.garde + '] Annulation : ' + nomCourt(r.titulaire || 'stagiaire') + ' reprend sa garde du ' + libelleDate(cle, '', '').replace(/^\S+ /, ''),
       '<p><b>' + echapper_(r.titulaire || 'Stagiaire') + '</b> reprend sa garde (' + echapper_(libelleDate(cle, '', r.garde)) + ', ' + echapper_(LIB_TYPE[r.creneau] || '') + ').</p><p style="color:#777">Annulé par ' + echapper_(ctx.nom) + '.</p>');
@@ -694,7 +699,7 @@ function apiProposerRenfort(jeton, id, pour) {
       libelleDate(g.cle, ferie, g.garde), g.garde, g.nature, RENFORT, nom, '', '',
       (parChef ? 'ajouté par le chef' : 'proposé') + ' via appli · ' + Utilities.formatDate(new Date(), ctx.d.tz, 'dd/MM HH:mm'), '', ctx.nom, parChef ? 'Validé' : '',
     ]]);
-    genererSansVerrou(ctx.ss, [g.cle.slice(0, 7)].concat(g.creneaux.map(function (c) { return c.mois; })));
+    demanderRecalcul_([g.cle.slice(0, 7)].concat(g.creneaux.map(function (c) { return c.mois; })), true);
     const quand = JOURS_COURTS[jourSemaine(g.cle)].toLowerCase() + ' ' + g.cle.slice(8, 10) + '/' + g.cle.slice(5, 7) + ' · ' + g.nature.toLowerCase() + ' ' + hh(g.debut) + ' – ' + hh(g.fin);
     if (parChef) journaliser(ctx.ss, ctx.nom, g.garde, nom, 'Renfort ajouté : ' + quand);
     else notifier_(ctx, g.garde, '[Garde ' + g.garde + '] Renfort proposé : ' + nomCourt(nom) + ' · ' + quand + ' (à valider)',
@@ -717,7 +722,7 @@ function apiValiderRenfort(jeton, ligne, accepter) {
     exigerGestion_(ctx, r.garde);
     feuille(ctx.ss, ONGLET.REMP).getRange(ligne, COL_REMP.validation).setValue(accepter ? 'Validé' : 'Refusé');
     journaliser(ctx.ss, ctx.nom, r.garde, r.remplacant, 'Renfort ' + (accepter ? 'validé' : 'refusé') + ' : ' + libelleDate(r.cle, '', r.garde) + ' · ' + (LIB_TYPE[r.creneau] || ''));
-    genererSansVerrou(ctx.ss, [r.cle.slice(0, 7), ajouterJours(r.cle, 2).slice(0, 7)]);
+    demanderRecalcul_([r.cle.slice(0, 7), ajouterJours(r.cle, 2).slice(0, 7)], true);
     return { ok: true };
   } finally {
     lock.releaseLock();
@@ -909,7 +914,7 @@ function apiDeclarerIndispo(jeton, nom, du, au) {
     const etiquette = TAG_INDISPO + jj_(du) + ' au ' + jj_(au);
     const r = absencesPeriode_(ctx, p.nom, du, au, etiquette);
     journaliser(ctx.ss, ctx.nom, p.garde, p.nom, 'Indisponible du ' + jj_(du) + ' au ' + jj_(au) + ' · ' + r.n + ' garde(s) à remplacer');
-    genererSansVerrou(ctx.ss, r.mois.length ? r.mois : [du.slice(0, 7)]);
+    demanderRecalcul_(r.mois.length ? r.mois : [du.slice(0, 7)], true);
     if (/^[1-4]$/.test(p.garde)) notifier_(ctx, p.garde, '[Garde ' + p.garde + '] ' + nomCourt(p.nom) + ' indisponible du ' + jj_(du) + ' au ' + jj_(au) + (r.n ? ' · ' + r.n + ' garde(s) à remplacer' : ''),
       '<p><b>' + echapper_(p.nom) + '</b> est indisponible du <b>' + jj_(du) + '</b> au <b>' + jj_(au) + '</b>.</p>' +
       (r.n ? '<p>Gardes à remplacer :<br>' + r.gardes.map(echapper_).join('<br>') + '</p>' : '<p>Aucune garde de son trinôme sur la période.</p>') +
@@ -949,7 +954,7 @@ function apiModifierIndispo(jeton, ligne, nouvelleFin) {
       }
     }
     journaliser(ctx.ss, ctx.nom, p.garde, p.nom, msg);
-    genererSansVerrou(ctx.ss, mois.length ? mois : [x.du.slice(0, 7)]);
+    demanderRecalcul_(mois.length ? mois : [x.du.slice(0, 7)], true);
     if (/^[1-4]$/.test(p.garde)) notifier_(ctx, p.garde, '[Garde ' + p.garde + '] ' + nomCourt(p.nom) + ' · ' + msg, '<p><b>' + echapper_(p.nom) + '</b> : ' + echapper_(msg) + '.</p><p style="color:#777">Par ' + echapper_(ctx.nom) + '.</p>');
     return { ok: true, message: msg };
   } finally { lock.releaseLock(); }
@@ -1044,7 +1049,7 @@ function apiEnregistrerAgent(jeton, data) {
     if (data.nouveau && !ctx.superAdmin) notifierAdmin_(ctx, '[Effectif] Nouvel agent : ' + nom, '<p>Ajouté par ' + echapper_(ctx.nom) + ' en ' + echapper_(libGarde(garde)) + '.</p>');
     const mois = moisProches(d);
     if (moisDepart) for (let m = moisDepart.slice(0, 7); m <= ajouterJours(moisDepart, 400).slice(0, 7); m = ajouterJours(m + '-01', 32).slice(0, 7)) if (mois.indexOf(m) < 0) mois.push(m);
-    genererSansVerrou(ss, mois);
+    demanderRecalcul_(mois, true);
     return { ok: true, nom: nom, message: data.nouveau ? nom + ' est ajouté à l\'effectif.' : 'Fiche enregistrée.', avertissements: avert };
   } finally {
     lock.releaseLock();
@@ -1099,7 +1104,7 @@ function apiEnregistrerTrinomes(jeton, garde, depuis, liste) {
     if (!ctx.superAdmin) notifierAdmin_(ctx, '[Garde ' + garde + '] Trinômes modifiés à partir du ' + k.split('-').reverse().join('/'), '<p>Par ' + echapper_(ctx.nom) + '</p>');
     const mois = [];
     for (let m = k.slice(0, 7); m <= ajouterJours(k, 400).slice(0, 7); m = ajouterJours(m + '-01', 32).slice(0, 7)) mois.push(m);
-    genererSansVerrou(ss, mois);
+    demanderRecalcul_(mois, true);
     return { ok: true };
   } finally {
     lock.releaseLock();
@@ -1115,7 +1120,7 @@ function apiSupprimerTrinomes(jeton, garde, depuis) {
   const v = sh.getDataRange().getValues();
   for (let i = v.length - 1; i >= 1; i--) if (gardeDe(v[i][0]) === garde && cleDate(v[i][1], ctx.d.tz) === depuis) sh.deleteRow(i + 1);
   journaliser(ctx.ss, ctx.nom, garde, '', 'Composition des trinômes du ' + depuis.split('-').reverse().join('/') + ' supprimée');
-  generer(ctx.ss, null);
+  demanderRecalcul_(null);
   return { ok: true };
 }
 
@@ -1125,9 +1130,9 @@ function apiRecalculer(jeton) {
   const ctx = contexte_(jeton);
   if (!ctx.superAdmin && !ctx.gere.length) throw new Error('Réservé aux chefs de garde, adjoints et super admins.');
   appliquerMouvementsDus(ctx.ss);
-  generer(ctx.ss, null);
+  demanderRecalcul_(null); // en arrière-plan : l'appli ne reste pas bloquée pendant les 2 à 3 minutes du recalcul
   journaliser(ctx.ss, ctx.nom, ctx.gere[0] || '', '', 'Recalcul complet du planning (bouton de l\'appli)');
-  return { ok: true, dernier: dernierRecalcul_(ctx.d) };
+  return { ok: true, enCours: true, dernier: dernierRecalcul_(ctx.d) };
 }
 function dernierRecalcul_(d) {
   const t = Number(PropertiesService.getScriptProperties().getProperty('DERNIER_RECALCUL') || 0);
@@ -1169,8 +1174,8 @@ function apiEnregistrerReglages(jeton, garde, data) {
   if (modifs.some(function (m) { return /^(Chef|Adjoint)/.test(m); })) trierEffectif(ctx.ss);
   modifs.forEach(function (m) { journaliser(ctx.ss, ctx.nom, garde, '', m); });
   if (!ctx.superAdmin) notifierAdmin_(ctx, '[Garde ' + garde + '] Réglages modifiés', '<p>' + modifs.map(echapper_).join('<br>') + '</p><p>Par ' + echapper_(ctx.nom) + '</p>');
-  generer(ctx.ss, null);
-  return { ok: true, message: 'Réglages enregistrés.' };
+  demanderRecalcul_(null);
+  return { ok: true, message: 'Réglages enregistrés. Le tableur se met à jour dans une ou deux minutes.' };
 }
 
 function apiAnnulerMouvement(jeton, ligne) {
@@ -1179,6 +1184,7 @@ function apiAnnulerMouvement(jeton, ligne) {
   if (!m || m.applique) throw new Error('Ce changement n\'existe plus ou a déjà été appliqué.');
   agentGerable_(ctx, m.agent);
   feuille(ctx.ss, ONGLET.MVT).deleteRow(ligne);
+  invaliderCache_();
   const p = ctx.d.personnes[cleNom(m.agent)];
   journaliser(ctx.ss, ctx.nom, p ? p.garde : '', m.agent, 'Changement annulé : ' + m.champ + ' → ' + m.valeur + ' prévu le ' + (m.cle || '?').split('-').reverse().join('/'));
   return { ok: true };

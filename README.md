@@ -23,6 +23,16 @@ Code du planning de garde et de l'appli mobile (Google Sheets + Apps Script), po
 6. Menu **📄 Créer / mettre à jour les tableurs par garde** (une fois) : un tableur en lecture seule par garde active
    (ses 12 mois, ses remplacements, ses compteurs), lien noté dans l'onglet Gardes, colonne N. Mis à jour à chaque recalcul.
 
+## Rapidité
+
+- L'appli lit les onglets de saisie via un cache (CacheService, 10 min max), vidé à chaque écriture
+  (appli, modification du tableur, recalcul).
+- Une écriture faite dans l'appli (déclaration, renfort, indisponibilité, réglages…) répond tout de suite ;
+  les onglets dessinés (tableur principal + tableurs des gardes) sont redessinés en arrière-plan dans la minute
+  (déclencheur ponctuel `repriseRecalcul`). Le recalcul prend le verrou du script, les écritures celui du document :
+  une déclaration n'attend jamais la fin d'un recalcul.
+- L'accueil est envoyé avec la page (un aller-retour de moins à l'ouverture).
+
 ## Qui voit quoi
 
 - **Tableur principal** : super admin(s) uniquement (toutes les gardes).

@@ -164,7 +164,12 @@ function creerContexte(ss) {
       getScriptProperties: () => ({ getProperty: k => (k in props ? props[k] : null), setProperty: (k, v) => { props[k] = String(v); }, deleteProperty: k => { delete props[k]; } }),
       getDocumentProperties: () => ({ getProperty: k => (k in docProps ? docProps[k] : null), setProperty: (k, v) => { docProps[k] = String(v); } }),
     },
-    LockService: { getDocumentLock: () => ({ tryLock: () => !ctx.__occupe, releaseLock() {} }), getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
+    LockService: { getDocumentLock: () => ({ tryLock: () => true, releaseLock() {} }), getScriptLock: () => ({ tryLock: () => !ctx.__occupe, releaseLock() {} }) },
+    CacheService: { getScriptCache: () => ({
+      get: k => (ctx.__cache.has(k) ? ctx.__cache.get(k) : null), put: (k, v) => { ctx.__cache.set(k, String(v)); },
+      getAll: ks => { const o = {}; ks.forEach(k => { if (ctx.__cache.has(k)) o[k] = ctx.__cache.get(k); }); return o; },
+      putAll: o => { Object.keys(o).forEach(k => ctx.__cache.set(k, String(o[k]))); }, remove: k => { ctx.__cache.delete(k); },
+    }) },
     Session: { getEffectiveUser: () => ({ getEmail: () => 'proprio@example.com' }) },
     MailApp: { sendEmail: m => mails.push(m) },
     DriveApp: {
@@ -181,7 +186,7 @@ function creerContexte(ss) {
       XFrameOptionsMode: { ALLOWALL: 1 },
     },
     ContentService: { createTextOutput: t => chainable({ texte: t }), MimeType: { ICAL: 'ical' } },
-    __mails: mails, __props: props, __dialogues: [], __autres: {}, __partages: {}, __declencheurs: [], __occupe: false,
+    __mails: mails, __props: props, __dialogues: [], __autres: {}, __partages: {}, __declencheurs: [], __occupe: false, __cache: new Map(),
   };
   vm.createContext(ctx);
   ['Code.gs', 'Init.gs', 'AppliServeur.gs'].forEach(f => {

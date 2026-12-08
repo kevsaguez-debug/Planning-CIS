@@ -12,6 +12,14 @@ let ok = 0;
 const eqJ = (a, b, m) => assert.strictEqual(JSON.stringify(a), JSON.stringify(b), m);
 const test = (nom, fn) => { fn(); ok++; console.log('✔ ' + nom); };
 
+// Les écritures de l'appli redessinent les tableurs en arrière-plan (déclencheur « repriseRecalcul »).
+// Dans les tests, ce déclencheur part juste après l'appel (sauf si G.__sansFond).
+['apiDeclarer', 'apiAnnuler', 'apiProposerRenfort', 'apiValiderRenfort', 'apiDeclarerIndispo', 'apiModifierIndispo', 'apiEnregistrerAgent',
+  'apiEnregistrerTrinomes', 'apiSupprimerTrinomes', 'apiEnregistrerReglages', 'apiRecalculer', 'apiAnnulerMouvement'].forEach(n => {
+  const orig = G[n];
+  G[n] = (...a) => { const r = orig(...a); if (!G.__sansFond && !G.__occupe && G.__declencheurs.includes('repriseRecalcul')) G.repriseRecalcul(); return r; };
+});
+
 test('initialiser crée les onglets', () => {
   G.initialiser();
   const noms = ss.getSheets().map(s => s.getName());
@@ -293,10 +301,10 @@ test('cloisonnement : chacun ne voit que sa garde', () => {
 test('deux super admins possibles', () => {
   const par = ss.getSheetByName('Paramètres');
   const ligne = par.v.findIndex(x => x[0] === 'Super admin');
-  par.v[ligne][1] = 'SAGUEZ Kevin, BONNEFOY Benoît';
+  par.v[ligne][1] = 'SAGUEZ Kevin, BONNEFOY Benoît'; G.invaliderCache_(); // modif à la main : le déclencheur vide le cache
   assert.strictEqual(G.apiAccueil(BEN).role, 'superadmin');
   eqJ(G.apiAccueil(BEN).actives.map(x => x.id), ['1', '2', '4']);
-  par.v[ligne][1] = 'SAGUEZ Kevin';
+  par.v[ligne][1] = 'SAGUEZ Kevin'; G.invaliderCache_();
   assert.strictEqual(G.apiAccueil(BEN).role, 'adjoint');
 });
 
@@ -468,7 +476,7 @@ test('indisponibilité sur une période (arrêt) : absences créées, plus propo
   // un remplaçant trouvé est conservé à la suppression
   const sh = ss.getSheetByName('Remplacements');
   const l = d.remplacements.find(x => x.titulaire === nom).ligne;
-  sh.getRange(l, 5).setValue('BROYER Emilien');
+  sh.getRange(l, 5).setValue('BROYER Emilien'); G.invaliderCache_();
   const m3 = G.apiModifierIndispo(KEV, ligne, '');
   assert(/1 remplacement\(s\) déjà trouvé\(s\) conservé\(s\)/.test(m3.message), m3.message);
   d = G.lireDonnees(ss);
@@ -519,6 +527,36 @@ test('un tableur par garde : ses mois, ses remplacements, rien des autres', () =
   // relancer le menu ne recrée rien
   G.creerTableursGarde();
   assert.strictEqual(Object.keys(G.__autres).length, 3);
+});
+
+test('rapidité : cache de lecture et tableurs redessinés en arrière-plan', () => {
+  // le cache rend exactement les mêmes données (dates comprises)
+  G.invaliderCache_();
+  const direct = JSON.stringify(G.lireDonnees(ss));
+  assert.strictEqual(JSON.stringify(G.lireDonnees(ss, true)), direct, 'première lecture (remplit le cache)');
+  let lectures = 0;
+  ss.getSheets().forEach(sh => { const f = sh.getDataRange.bind(sh); sh.getDataRange = () => { lectures++; return f(); }; });
+  assert.strictEqual(JSON.stringify(G.lireDonnees(ss, true)), direct, 'depuis le cache');
+  assert.strictEqual(lectures, 0, 'aucun onglet relu');
+  ss.getSheets().forEach(sh => { delete sh.getDataRange; });
+  // une déclaration répond sans attendre le dessin des tableurs, même pendant un recalcul
+  G.__sansFond = true; G.__occupe = true;
+  const gs = G.apiGardesADeclarer(BOYAT, false);
+  const g = gs[gs.length - 1];
+  const cand = G.apiCandidats(BOYAT, g.id, null).egaux[0].nom;
+  const r = G.apiDeclarer(BOYAT, { id: g.id, remplacant: cand });
+  assert.strictEqual(r.remplacant, cand);
+  assert(G.__declencheurs.includes('repriseRecalcul'), 'dessin programmé en arrière-plan');
+  const rem = ss.getSheetByName('Remplacements');
+  const l = rem.v.findLastIndex(x => x[4] === cand && x[3] === 'BOYAT Fabien' && /via appli/.test(x[7])) + 1;
+  assert(l > 0);
+  assert(!rem.cell(l, 9), 'pas encore dessiné');
+  const e = G.apiEtat(BOYAT, g.cle, g.garde);
+  assert(JSON.stringify(e).includes(cand), 'l\'appli montre déjà le remplaçant');
+  G.__occupe = false; G.__sansFond = false;
+  G.repriseRecalcul();
+  assert(rem.cell(l, 9), 'dessiné par la reprise');
+  assert(!G.__declencheurs.length && !G.__props.RECALCUL_EN_ATTENTE);
 });
 
 console.log('\n' + ok + ' tests OK · ' + G.__mails.length + ' e-mails simulés');

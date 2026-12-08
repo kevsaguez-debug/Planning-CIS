@@ -48,7 +48,7 @@ const html = fs.readFileSync(path.join(__dirname, '..', 'src', 'Appli.html'), 'u
     window.alert = () => {}; window.confirm = () => true;
   });
   const ouvrir = async jeton => {
-    await page.route('https://appli.test/', r => r.fulfill({ contentType: 'text/html', body: html.replace('<?= jeton ?>', jeton) }));
+    await page.route('https://appli.test/', r => r.fulfill({ contentType: 'text/html', body: html.replace('<?= jeton ?>', jeton).replace('<?!= accueilJson ?>', 'null') }));
     await page.goto('https://appli.test/');
     await page.waitForTimeout(400);
   };

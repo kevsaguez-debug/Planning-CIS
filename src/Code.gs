@@ -200,6 +200,7 @@ function deverrouiller() {
 
 /** Fichier verrouillé : supprime tout onglet ajouté par erreur. */
 function surChangement(e) {
+  invaliderCache_();
   if (!e || e.changeType !== 'INSERT_GRID') return;
   if (PropertiesService.getDocumentProperties().getProperty('VERROU') !== '1') return;
   const ss = SpreadsheetApp.getActive();
@@ -213,6 +214,7 @@ function surChangement(e) {
 /** Mise à jour automatique quand quelqu'un modifie un onglet de saisie. */
 function surModification(e) {
   if (!e || !e.range) return;
+  invaliderCache_();
   const sh = e.range.getSheet();
   const nom = sh.getName();
   const ss = sh.getParent();
@@ -337,10 +339,12 @@ function genererMoisActif() {
  */
 const PROP_ATTENTE = 'RECALCUL_EN_ATTENTE';
 
-function noterAttente_(moisCibles) {
+// Verrous : le recalcul (long) prend le verrou du SCRIPT ; la file d'attente et les écritures de l'appli
+// (courtes) prennent celui du DOCUMENT. Ainsi une déclaration dans l'appli n'attend jamais la fin d'un recalcul.
+function noterAttente_(moisCibles, dejaVerrouille) {
   const props = PropertiesService.getScriptProperties();
-  const verrou = LockService.getScriptLock();
-  verrou.tryLock(10000);
+  const verrou = dejaVerrouille ? null : LockService.getDocumentLock();
+  if (verrou) verrou.tryLock(10000);
   try {
     const avant = props.getProperty(PROP_ATTENTE);
     let v;
@@ -351,12 +355,12 @@ function noterAttente_(moisCibles) {
       v = JSON.stringify(l);
     }
     props.setProperty(PROP_ATTENTE, v);
-  } finally { verrou.releaseLock(); }
+  } finally { if (verrou) verrou.releaseLock(); }
 }
 
 function prendreAttente_() {
   const props = PropertiesService.getScriptProperties();
-  const verrou = LockService.getScriptLock();
+  const verrou = LockService.getDocumentLock();
   verrou.tryLock(10000);
   try {
     const v = props.getProperty(PROP_ATTENTE);
@@ -366,9 +370,15 @@ function prendreAttente_() {
   } finally { verrou.releaseLock(); }
 }
 
+/** Recalcul immédiat (menus, déclencheurs du tableur). */
 function generer(ss, moisCibles) {
   noterAttente_(moisCibles);
-  const lock = LockService.getDocumentLock();
+  traiterAttente_(ss);
+}
+
+/** Traite la file d'attente des recalculs (un seul à la fois). */
+function traiterAttente_(ss) {
+  const lock = LockService.getScriptLock();
   if (!lock.tryLock(30000)) { programmerReprise_(); return; } // le recalcul en cours (ou la reprise) s'en chargera
   const debut = Date.now();
   try {
@@ -382,9 +392,20 @@ function generer(ss, moisCibles) {
   }
 }
 
+/**
+ * Après une écriture faite depuis l'appli : ce que montre l'appli est à jour tout de suite (cache
+ * invalidé, l'appli calcule depuis les données) ; les onglets dessinés (tableur principal et tableurs
+ * des gardes) sont redessinés en arrière-plan, dans la minute. L'agent n'attend plus ce dessin.
+ */
+function demanderRecalcul_(moisCibles, dejaVerrouille) {
+  invaliderCache_();
+  noterAttente_(moisCibles, dejaVerrouille);
+  programmerReprise_();
+}
+
 function programmerReprise_() {
   const deja = ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === 'repriseRecalcul'; });
-  if (!deja) ScriptApp.newTrigger('repriseRecalcul').timeBased().after(60000).create();
+  if (!deja) ScriptApp.newTrigger('repriseRecalcul').timeBased().after(1000).create(); // part dans la minute
 }
 
 /** Déclencheur ponctuel : termine les recalculs restés en attente. */
@@ -392,7 +413,7 @@ function repriseRecalcul() {
   ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'repriseRecalcul') ScriptApp.deleteTrigger(t); });
   const id = PropertiesService.getScriptProperties().getProperty('SS_ID');
   const ss = id ? SpreadsheetApp.openById(id) : SpreadsheetApp.getActive();
-  if (PropertiesService.getScriptProperties().getProperty(PROP_ATTENTE)) generer(ss, null);
+  if (PropertiesService.getScriptProperties().getProperty(PROP_ATTENTE)) traiterAttente_(ss);
 }
 
 const CASE_RECALCUL = '🔄 Recalculer tout maintenant';
@@ -427,6 +448,7 @@ function genererSansVerrou(ss, moisCibles) {
   ecrireStatutsRemplacements(ss, d);
   dessinerCompteurs(ss, planning, d);
   if (!moisCibles) { ecrireLibellesDates(ss); try { caseRecalcul_(ss, d.tz); } catch (e) { /* jamais bloquant */ } }
+  invaliderCache_();
   majTableursGarde_(ss, d, planning, moisCibles);
 }
 
@@ -570,13 +592,65 @@ function moisProches(d) {
 
 // ----------------------- Lecture des onglets ----------------------
 
-function lireDonnees(ss) {
-  const tz = ss.getSpreadsheetTimeZone();
+/** Valeurs brutes des onglets de saisie (une lecture par onglet). */
+function lireBrut_(ss) {
+  const v = function (nom, requis) {
+    const sh = requis ? feuille(ss, nom) : ss.getSheetByName(nom);
+    return sh ? sh.getDataRange().getValues() : null;
+  };
+  return { tz: ss.getSpreadsheetTimeZone(), param: v(ONGLET.PARAM, true), gardes: v(ONGLET.GARDES, true), tri: v(ONGLET.TRI, true),
+    effectif: v(ONGLET.EFFECTIF, true), cal: v(ONGLET.CAL, true), remp: v(ONGLET.REMP, true), indispo: v(ONGLET.INDISPO), mvt: v(ONGLET.MVT) };
+}
+
+// ---- Cache de lecture pour l'appli : évite de relire 8 onglets à chaque écran ----
+// Invalidé à chaque écriture (appli, modification du tableur, recalcul) ; 10 min au plus sinon.
+const CACHE_DUREE = 600, CACHE_MORCEAU = 30000;
+
+function invaliderCache_() {
+  try { CacheService.getScriptCache().put('BRUT_V', Utilities.getUuid().slice(0, 8), CACHE_DUREE); } catch (e) { /* jamais bloquant */ }
+}
+
+function brutEnCache_(ss) {
+  let cache = null, version = null;
+  try {
+    cache = CacheService.getScriptCache();
+    version = cache.get('BRUT_V');
+    if (!version) { version = Utilities.getUuid().slice(0, 8); cache.put('BRUT_V', version, CACHE_DUREE); }
+    const n = Number(cache.get('BRUT_' + version + '_N') || 0);
+    if (n) {
+      const cles = [];
+      for (let i = 0; i < n; i++) cles.push('BRUT_' + version + '_' + i);
+      const m = cache.getAll(cles);
+      if (cles.every(function (k) { return typeof m[k] === 'string'; })) {
+        return JSON.parse(cles.map(function (k) { return m[k]; }).join(''), function (k, x) {
+          return x && typeof x === 'object' && x.$d !== undefined ? new Date(x.$d) : x;
+        });
+      }
+    }
+  } catch (e) { cache = null; }
+  const brut = lireBrut_(ss);
+  if (cache) {
+    try {
+      const txt = JSON.stringify(brut, function (k, x) { const o = this[k]; return o instanceof Date ? { $d: o.getTime() } : x; });
+      const morceaux = {};
+      let n = 0;
+      for (let i = 0; i < txt.length; i += CACHE_MORCEAU) morceaux['BRUT_' + version + '_' + (n++)] = txt.slice(i, i + CACHE_MORCEAU);
+      cache.putAll(morceaux, CACHE_DUREE);
+      cache.put('BRUT_' + version + '_N', String(n), CACHE_DUREE);
+    } catch (e) { /* trop gros ou cache indisponible : on relira le classeur */ }
+  }
+  return brut;
+}
+
+/** depuisCache : lecture via le cache (appli) ; sinon lecture directe du classeur (recalculs). */
+function lireDonnees(ss, depuisCache) {
+  const b = depuisCache ? brutEnCache_(ss) : lireBrut_(ss);
+  const tz = b.tz;
   const d = { tz: tz };
 
   // Paramètres : colonne A = clé, colonne B = valeur
   const kv = {};
-  feuille(ss, ONGLET.PARAM).getDataRange().getValues().forEach(function (r) { if (r[0]) kv[String(r[0]).trim()] = r[1]; });
+  b.param.forEach(function (r) { if (r[0]) kv[String(r[0]).trim()] = r[1]; });
   const val = function (k) { return kv[k] === undefined ? '' : nettoyer(kv[k]); };
   d.centre = val('Centre') || 'CIS Pont-de-Veyle';
   d.annee = Number(val('Année')) || null;
@@ -592,7 +666,7 @@ function lireDonnees(ss) {
 
   // Gardes
   d.gardes = {};
-  const g = feuille(ss, ONGLET.GARDES).getDataRange().getValues();
+  const g = b.gardes;
   const t = function (x, def) { const i = ['T1', 'T2', 'T3'].indexOf(String(x || '').trim().toUpperCase()); return i < 0 ? def : i; };
   for (let i = 1; i < g.length; i++) {
     const id = gardeDe(g[i][0]);
@@ -614,7 +688,7 @@ function lireDonnees(ss) {
 
   // Trinômes (versions datées : une version s'applique à partir de sa date)
   d.trinomes = {};
-  const tr = feuille(ss, ONGLET.TRI).getDataRange().getValues();
+  const tr = b.tri;
   for (let i = 1; i < tr.length; i++) {
     const id = gardeDe(tr[i][0]);
     const slot = ['T1', 'T2', 'T3'].indexOf(String(tr[i][2]).trim().toUpperCase());
@@ -629,7 +703,7 @@ function lireDonnees(ss) {
   Object.keys(d.trinomes).forEach(function (id) { d.trinomes[id].sort(function (a, b) { return a.depuis < b.depuis ? -1 : 1; }); });
 
   // Effectif : Garde | Grade | Nom | Permis | Fonction | Stagiaire | cases | Remarque
-  const e = feuille(ss, ONGLET.EFFECTIF).getDataRange().getValues();
+  const e = b.effectif;
   let h = 0;
   while (h < e.length && e[h].map(function (x) { return String(x).trim(); }).indexOf('Nom') < 0) h++;
   const ent = (e[h] || []).map(function (x) { return String(x).trim(); });
@@ -658,7 +732,7 @@ function lireDonnees(ss) {
   }
 
   // Calendrier : Date | Garde | Jour | Férié | Note
-  const c = feuille(ss, ONGLET.CAL).getDataRange().getValues();
+  const c = b.cal;
   d.calendrier = [];
   for (let i = 1; i < c.length; i++) {
     const k = cleDate(c[i][0], tz), id = gardeDe(c[i][1]);
@@ -667,7 +741,7 @@ function lireDonnees(ss) {
   d.calendrier.sort(function (a, b) { return a.cle < b.cle ? -1 : a.cle > b.cle ? 1 : 0; });
 
   // Remplacements
-  const r = feuille(ss, ONGLET.REMP).getDataRange().getValues();
+  const r = b.remp;
   d.remplacements = [];
   for (let i = 1; i < r.length; i++) {
     const k = cleDate(r[i][0], tz);
@@ -688,9 +762,8 @@ function lireDonnees(ss) {
   // Mouvements planifiés
   // Indisponibilités (arrêt, blessure… : le motif n'est pas noté)
   d.indispos = [];
-  const ind = ss.getSheetByName(ONGLET.INDISPO);
-  if (ind) {
-    const v = ind.getDataRange().getValues();
+  if (b.indispo) {
+    const v = b.indispo;
     for (let i = 1; i < v.length; i++) {
       const du = cleDate(v[i][2], tz), au = cleDate(v[i][3], tz) || du;
       if (v[i][0] && du) d.indispos.push({ ligne: i + 1, agent: nettoyer(v[i][0]), garde: String(v[i][1] || ''), du: du, au: au, par: nettoyer(v[i][4]) });
@@ -698,9 +771,8 @@ function lireDonnees(ss) {
   }
 
   d.mouvements = [];
-  const mv = ss.getSheetByName(ONGLET.MVT);
-  if (mv) {
-    const m = mv.getDataRange().getValues();
+  if (b.mvt) {
+    const m = b.mvt;
     for (let i = 1; i < m.length; i++) {
       if (!m[i][1]) continue;
       d.mouvements.push({ ligne: i + 1, cle: cleDate(m[i][0], tz), agent: nettoyer(m[i][1]), champ: nettoyer(m[i][2]),
@@ -1052,6 +1124,8 @@ function competencesManquantes(titulaire, remplacant) {
 // ----------------------- Couverture engins ------------------------
 
 function evaluerCouverture(planning, d) {
+  const memo = {}; // mêmes présents → même armement (les trinômes reviennent toute l'année)
+  const armer = function (noms) { const k = noms.join('|'); return memo[k] || (memo[k] = armement_(noms, d)); };
   planning.creneaux.forEach(function (c) {
     const bornes = [c.debut, c.fin];
     c.positions.forEach(function (p) { p.segments.forEach(function (s) { bornes.push(s.d, s.f); }); });
@@ -1071,7 +1145,7 @@ function evaluerCouverture(planning, d) {
       const tranche = uniq.length > 2 ? ' (' + hh(uniq[i]) + '-' + hh(uniq[i + 1]) + ')' : '';
       const tous = quiEst(['POSTE', 'AST1', 'AST2', 'AST3']).filter(Boolean);
       tous.forEach(function (n, j) { if (tous.indexOf(n) !== j) res.messages.push('Doublon : ' + n + tranche); });
-      const arm = armement_(tous, d);
+      const arm = armer(tous);
       const fpt = arm.fpt, vsav = arm.vsav, epc = arm.epc;
       if (!fpt.ok) res.seul.FPTSR = false;
       if (!arm.vsavSeul.ok) res.seul.VSAV = false;

@@ -113,6 +113,7 @@
 <div class="app" id="app" data-jeton="<?= jeton ?>"><div class="charge">Chargement…</div></div>
 
 <script>
+  var ACCUEIL_INIT = <?!= accueilJson ?>;
   var JETON = String(document.getElementById('app').getAttribute('data-jeton') || '').replace(/[^A-Za-z0-9]/g, '');
   var ICONE = {
     retour: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>',
@@ -157,12 +158,22 @@
   }
 
   // ---------- Accueil ----------
+  // Accueil : affiché tout de suite (données envoyées avec la page, ou celles du dernier passage),
+  // puis rafraîchi en silence si l'agent est toujours sur l'accueil.
   function accueil() {
-    charge();
-    api('apiAccueil', [], function (a) {
+    var avant = S.accueil;
+    if (avant) { dessinerAccueil(avant); window.scrollTo(0, 0); } else charge();
+    google.script.run.withSuccessHandler(function (a) {
+      var deja = JSON.stringify(a) === JSON.stringify(S.accueil);
+      var surAccueil = !avant || document.getElementById('ecranAccueil');
       S.accueil = a;
+      if (surAccueil && !deja) dessinerAccueil(a);
+    }).withFailureHandler(function (e) { if (!avant) erreur(e); }).apiAccueil(JETON);
+  }
+  function dessinerAccueil(a) {
+    {
       var gere = a.gere.length > 0;
-      var h = '<header class="rouge"><div style="display:flex;align-items:center;justify-content:space-between;gap:10px">' +
+      var h = '<header class="rouge" id="ecranAccueil"><div style="display:flex;align-items:center;justify-content:space-between;gap:10px">' +
         '<div class="cond" style="font-size:15px;letter-spacing:.08em;text-transform:uppercase;opacity:.9">' + esc(a.centre) + '</div>' +
         (a.garde ? '<span class="pastille" style="background:' + esc(a.couleur) + ';box-shadow:0 0 0 2px rgba(255,255,255,.5)">Garde ' + esc(a.garde) + '</span>' : '') + '</div>' +
         '<h1 class="cond" style="font-size:34px;margin-top:6px">Bonjour ' + esc(a.prenom) + '</h1>' +
@@ -180,7 +191,7 @@
         (a.urlAgenda ? '<button class="btn btn-blanc" onclick="agenda()">📅 Mes gardes dans mon agenda</button>' : '') +
         (a.urlPlanning ? '<a class="lien" href="' + esc(a.urlPlanning) + '" target="_blank">' + esc(a.libTableur || 'Ouvrir le tableur') + '</a>' : '') + '</div>';
       app.innerHTML = h;
-    });
+    }
   }
 
   // ---------- Agenda ----------
@@ -659,7 +670,7 @@
     var du = document.getElementById('i_du').value, au = document.getElementById('i_au').value;
     if (!du || !au) { alert('Indique le premier et le dernier jour (la fin peut être changée plus tard).'); return; }
     var nom = S.fiche.nom;
-    charge('Enregistrement et mise à jour du planning…');
+    charge('Enregistrement…');
     api('apiDeclarerIndispo', [nom, du, au], function (r) {
       alert(r.n ? r.n + ' garde(s) à remplacer :\n' + r.gardes.join('\n') + '\n\nRetrouve-les dans le tableau de bord.' : 'Enregistré. Aucune garde de son trinôme sur la période.');
       fiche(nom);
@@ -787,8 +798,8 @@
     return h;
   }
   function recalculer() {
-    charge('Recalcul de toute l\'année… (jusqu\'à 2 minutes)');
-    api('apiRecalculer', [], function (r) { alert('Planning recalculé (' + r.dernier + ').'); tableau(S.tableau && S.tableau.garde); });
+    charge('Lancement du recalcul…');
+    api('apiRecalculer', [], function (r) { alert('Recalcul lancé : les tableurs seront à jour dans 2 à 3 minutes. L\'appli, elle, est déjà à jour.'); tableau(S.tableau && S.tableau.garde); });
   }
   function optionsTrinomes(T, noms, sel) {
     return T.map(function (t, i) { return '<option value="' + t + '"' + (t === sel ? ' selected' : '') + '>' + esc((noms && noms[i]) || t) + '</option>'; }).join('');
@@ -806,6 +817,7 @@
   }
 
   if (!JETON) erreur('Ce lien est incomplet. Utilise le lien personnel envoyé par ton chef de garde.');
+  else if (ACCUEIL_INIT) { S.accueil = ACCUEIL_INIT; dessinerAccueil(ACCUEIL_INIT); } // pas d'aller-retour de plus au démarrage
   else accueil();
 </script>
 </body>
