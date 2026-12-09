@@ -260,6 +260,9 @@ function trouverGarde_(ctx, id) {
 
 // ======================= API : planning ===========================
 
+/** Tutos (pages publiques du site d'accueil, dossier aide/). */
+function urlAide_(d) { return d.urlAccueil ? d.urlAccueil.replace(/\/?(index\.html)?$/, '/') + 'aide/' : ''; }
+
 function apiAccueil(jeton) {
   const ctx = contexte_(jeton);
   const p = ctx.personne;
@@ -272,7 +275,7 @@ function apiAccueil(jeton) {
     gere: ctx.gere, gardeDefaut: ctx.gardeDefaut,
     actives: infosVisibles_(ctx),
     gardes: gardesDeclarables_(ctx, ctx.nom).slice(0, 6),
-    urlPlanning: urlTableur_(ctx), libTableur: libTableur_(ctx), urlAgenda: urlAgenda_(ctx.d, jeton),
+    urlPlanning: urlTableur_(ctx), libTableur: libTableur_(ctx), urlAgenda: urlAgenda_(ctx.d, jeton), urlAide: urlAide_(ctx.d),
     nbBesoins: peutRenforcer_(ctx.d, ctx.nom) ? besoinsRenfort_(ctx, ctx.nom).filter(function (b) { return ctx.gere.indexOf(b.garde) < 0; }).length : 0,
     nbAValider: renfortsAValider_(ctx, null).length,
     isp: estIsp_(p) && /^[1-4]$/.test(ctx.maGarde),

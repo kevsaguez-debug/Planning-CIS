@@ -190,7 +190,8 @@
           '<button class="btn btn-noir" onclick="equipe(null)">Mon équipe</button></div>' : '') +
         (a.isp ? '<button class="btn btn-blanc" onclick="ispEcran(null)">🩺 Mes disponibilités ISP</button>' : '') +
         (a.urlAgenda ? '<button class="btn btn-blanc" onclick="agenda()">📅 Mes gardes dans mon agenda</button>' : '') +
-        (a.urlPlanning ? '<a class="lien" href="' + esc(a.urlPlanning) + '" target="_blank">' + esc(a.libTableur || 'Ouvrir le tableur') + '</a>' : '') + '</div>';
+        (a.urlPlanning ? '<a class="lien" href="' + esc(a.urlPlanning) + '" target="_blank">' + esc(a.libTableur || 'Ouvrir le tableur') + '</a>' : '') +
+        (a.urlAide ? '<a class="btn btn-blanc" href="' + esc(a.urlAide) + '" target="_blank" rel="noopener">❓ Aide · tutos</a>' : '') + '</div>';
       app.innerHTML = h;
     }
   }
@@ -563,7 +564,7 @@
       '<button class="retour" aria-label="Mois suivant"' + (m.suivant ? ' onclick="planningMois(' + js(m.garde) + ',' + js(m.suivant) + ')"' : ' style="opacity:.3" disabled') + '>' + ICONE.suivant + '</button></div></header>';
     if (m.actives.length > 1) h += '<div class="section" style="padding-top:12px">' + puces(m.actives.map(function (x) { return x.id; }), m.garde, 'moisGarde') + '</div>';
     var fond = { ok: '#e3f4e6', moyen: '#fff3c4', ko: '#fde2df' };
-    var lib = { POSTE: 'Posté', AST1: 'AST 1', AST2: 'AST 2', AST3: 'AST 3', STAG: 'Stag.' };
+    var lib = { POSTE: 'Posté', AST1: 'AST 1', AST2: 'AST 2', AST3: 'AST 3', STAG: 'Stag.', ISP: 'ISP', DISPO: 'Dispo' };
     h += '<div class="section" style="padding-top:12px">';
     m.jours.forEach(function (j) {
       h += '<div class="jour-mois' + (j.passe ? ' passe' : '') + '"><h3 style="border-left-color:' + esc(m.couleur) + '"><span>' + esc(j.titre) + (j.ferie ? ' · ' + esc(j.ferie) : '') + '</span>' +
@@ -912,7 +913,8 @@
       h += '<div class="etiquette">Prévenus des absences (e-mail)</div><div class="carte" style="display:flex;flex-direction:column;gap:6px">' +
         r.prevenus.map(function (x, i) {
           return '<div class="case' + (x.coche ? ' on' : '') + '" role="checkbox" aria-checked="' + !!x.coche + '" tabindex="0" onclick="S.eq.reglages.prevenus[' + i + '].coche=!S.eq.reglages.prevenus[' + i + '].coche;this.classList.toggle(\'on\');this.querySelector(\'.coche\').innerHTML=S.eq.reglages.prevenus[' + i + '].coche?ICONE.coche:\'\'"><span class="coche">' +
-            (x.coche ? ICONE.coche : '') + '</span>' + esc(x.nom) + (x.mail ? '' : ' <span class="det">(pas d\'adresse : ne reçoit rien)</span>') + '</div>';
+            (x.coche ? ICONE.coche : '') + '</span><span style="display:flex;flex-direction:column;align-items:flex-start;text-align:left">' + esc(x.nom) +
+            (x.mail ? '' : '<small class="det" style="font-weight:400">pas d\'adresse dans l\'effectif : ne reçoit rien</small>') + '</span></div>';
         }).join('') + '</div>';
     } else {
       h += '<label class="champ">Prévenus des absences (noms, séparés par des virgules)<textarea id="r_mails" placeholder="BONNEFOY Benoît, PATRU Marion…">' + esc(r.notifications) + '</textarea></label>' +
