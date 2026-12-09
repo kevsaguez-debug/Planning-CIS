@@ -34,6 +34,7 @@ class Feuille {
   getLastColumn() { let m = 0; this.v.forEach(r => { for (let j = (r || []).length - 1; j >= 0; j--) if (r[j] !== '' && r[j] !== undefined) { m = Math.max(m, j + 1); break; } }); return m; }
   getMaxRows() { return Math.max(this.maxRows, this.v.length); }
   getMaxColumns() { return this.maxCols; }
+  insertColumnsAfter(c, n) { this.maxCols += n; return this; }
   cell(r, c) { return ((this.v[r - 1] || [])[c - 1]); }
   set(r, c, x) { while (this.v.length < r) this.v.push([]); const row = this.v[r - 1]; while (row.length < c) row.push(''); row[c - 1] = x; this.maxCols = Math.max(this.maxCols, c); }
   getRange(a, b, c, d) {

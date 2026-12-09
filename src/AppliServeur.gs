@@ -1389,6 +1389,7 @@ function apiActiverAgendaGoogle(jeton, email) {
   a[k] = a[k] || { nom: ctx.nom, depuis: ctx.aujourdhui };
   a[k].email = email;
   enregistrerAbonnes_(a);
+  ecrireMailEffectif_(ctx.ss, ctx.nom, email);
   programmerSynchro_();
   return { ok: true, email: email };
 }
@@ -1398,8 +1399,41 @@ function apiDesactiverAgendaGoogle(jeton) {
   const a = abonnesAgenda_(), k = cleNom(ctx.nom);
   if (a[k]) { delete a[k].email; if (!a[k].proche) delete a[k]; }
   enregistrerAbonnes_(a);
+  ecrireMailEffectif_(ctx.ss, ctx.nom, '');
   programmerSynchro_(); // ses gardes à venir sont retirées de son agenda
   return { ok: true };
+}
+
+/**
+ * Recopie l'adresse Google d'un agent dans la colonne « Mail » de l'onglet Effectif (créée au besoin, en fin de tableau).
+ * Sens unique : c'est l'appli qui la tient à jour (inscription, désinscription, adresse refusée).
+ * L'adresse d'un proche n'y est jamais écrite.
+ */
+function ecrireMailEffectif_(ss, nom, email) {
+  try {
+    const sh = feuille(ss, ONGLET.EFFECTIF);
+    if (!sh) return;
+    const v = sh.getDataRange().getValues();
+    let h = 0;
+    while (h < v.length && v[h].map(function (x) { return String(x).trim(); }).indexOf('Nom') < 0) h++;
+    if (h >= v.length) return;
+    const ent = v[h].map(function (x) { return String(x).trim(); });
+    const cNom = ent.indexOf('Nom');
+    let c = ent.indexOf('Mail');
+    if (c < 0) {
+      let der = ent.length - 1;
+      while (der > 0 && !ent[der]) der--;
+      c = der + 1;
+      if (c + 1 > sh.getMaxColumns()) sh.insertColumnsAfter(sh.getMaxColumns(), 1);
+      sh.getRange(h + 1, c + 1).setValue('Mail');
+      try { sh.getRange(h + 1, der + 1).copyTo(sh.getRange(h + 1, c + 1), SpreadsheetApp.CopyPasteType.PASTE_FORMAT, false); } catch (e) {}
+      try { sh.setColumnWidth(c + 1, 220); } catch (e) {}
+    }
+    for (let i = h + 1; i < v.length; i++) {
+      if (cleNom(nettoyer(v[i][cNom])) === cleNom(nom)) { sh.getRange(i + 1, c + 1).setValue(email || ''); break; }
+    }
+    invaliderCache_();
+  } catch (e) { console.error('Mail dans Effectif : ' + e); }
 }
 
 // ---- Partage avec un proche (conjoint…) : ses gardes seulement, jamais l'accès à l'appli ----
@@ -1433,7 +1467,7 @@ function retirerAdresseAgenda_(email) {
   if (r.indexOf(email) < 0) { r.push(email); props.setProperty(PROP_REFUSEES, JSON.stringify(r)); }
   const a = abonnesAgenda_(), noms = [];
   Object.keys(a).forEach(function (k) {
-    if (a[k].email === email) { delete a[k].email; noms.push(a[k].nom); }
+    if (a[k].email === email) { delete a[k].email; noms.push(a[k].nom); ecrireMailEffectif_(classeur_(), a[k].nom, ''); }
     if (a[k].proche === email) { delete a[k].proche; noms.push(a[k].nom + ' (proche)'); }
     if (!a[k].email && !a[k].proche) delete a[k];
   });
@@ -1579,6 +1613,11 @@ function synchroAgendas_(ss, budget) {
   if (!lock.tryLock(1000)) { programmerSynchro_(); return { abonnes: 0, crees: 0, supprimes: 0, reste: 1 }; }
   try {
     const abonnes = abonnesAgenda_();
+    const props = PropertiesService.getScriptProperties();
+    if (props.getProperty('MAILS_EFFECTIF') !== '1') { // inscrits d'avant la colonne Mail
+      Object.keys(abonnes).forEach(function (k) { if (abonnes[k].email) ecrireMailEffectif_(ss, abonnes[k].nom, abonnes[k].email); });
+      props.setProperty('MAILS_EFFECTIF', '1');
+    }
     const cal = agendaSynchro_(ss, Object.keys(abonnes).length > 0);
     if (!cal) return { abonnes: 0, crees: 0, supprimes: 0, reste: 0 };
     const d = lireDonnees(ss);

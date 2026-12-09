@@ -679,7 +679,14 @@ test('Google Agenda : invitations créées, mises à jour au changement, retiré
   assert.throws(() => G.apiActiverAgendaGoogle(KEV, 'pas-une-adresse'), /invalide/);
   G.apiActiverAgendaGoogle(KEV, ' Kevin.Test@Gmail.com ');
   assert.strictEqual(G.apiAccueil(KEV).agendaGoogle, KEV_MAIL);
-  assert(!JSON.stringify(ss.getSheets().map(sh => sh.v)).includes(KEV_MAIL), 'adresse absente du classeur');
+  { // adresse recopiée dans Effectif, colonne Mail (et nulle part ailleurs)
+    const eff = ss.getSheetByName('Effectif').v, h = eff.findIndex(r => r.includes('Nom'));
+    const cM = eff[h].indexOf('Mail'), cN = eff[h].indexOf('Nom');
+    assert(cM > eff[h].indexOf('Remarque'), 'colonne Mail créée après Remarque');
+    assert.strictEqual(eff.find(r => r[cN] === 'SAGUEZ Kevin')[cM], KEV_MAIL);
+    assert.strictEqual(ss.getSheets().filter(sh => JSON.stringify(sh.v).includes(KEV_MAIL)).length, 1, 'seulement dans Effectif');
+    assert(G.lireDonnees(ss).personnes[G.cleNom('SAGUEZ Kevin')], 'Effectif toujours lisible');
+  }
   const cal = Object.values(G.__agendas)[0];
   assert(cal && /Gardes · .*\(synchro\)/.test(cal.getName()), 'agenda de synchro créé');
   assert(cal.masque && !cal.selectionne, 'agenda de synchro masqué chez le propriétaire');
@@ -716,6 +723,8 @@ test('Google Agenda : invitations créées, mises à jour au changement, retiré
   G.apiDesactiverAgendaGoogle(BOYAT);
   assert(!cal.actifs().some(e => e.o.guests === BOY_MAIL));
   assert(!G.apiAccueil(BOYAT).agendaGoogle);
+  { const eff = ss.getSheetByName('Effectif').v, h = eff.findIndex(r => r.includes('Nom'));
+    assert.strictEqual(eff.find(r => r[eff[h].indexOf('Nom')] === 'BOYAT Fabien')[eff[h].indexOf('Mail')], '', 'mail effacé à la désinscription'); }
   // budget dépassé : la suite est reprogrammée
   G.apiDesactiverAgendaGoogle(KEV);
   G.__sansFond = true;
@@ -796,6 +805,7 @@ test('Google Agenda : adresse refusée par Google retirée et bloquée, sans nou
   assert.strictEqual(restes.length, nb);
   assert(restes.every(e => e.getTag('k') === null), 'détachées de la synchro');
   assert(!G.apiAccueil(BOYAT).agendaGoogle, 'l\'agent revoit le champ');
+  assert(!JSON.stringify(ss.getSheetByName('Effectif').v).includes(FAUTE), 'adresse refusée retirée de l\'effectif');
   assert.throws(() => G.apiActiverAgendaGoogle(BOYAT, FAUTE), /refuse cette adresse/);
   assert.throws(() => G.apiProcheAgenda(KEV, FAUTE), /refuse cette adresse/);
   // la bonne adresse marche, et un recalcul ne retouche pas les anciennes

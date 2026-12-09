@@ -54,7 +54,9 @@ pour remplacer un absent de sa garde.
 Dans l'appli (📅 Mes gardes dans mon agenda), l'agent donne l'adresse de son compte Google : ses gardes arrivent
 dans son Google Agenda en invitations (sans e-mail), depuis un agenda dédié du propriétaire « Gardes · … (synchro) ».
 Synchro quelques minutes après chaque recalcul et chaque nuit, de aujourd'hui à +120 jours (déclencheur `synchroAgendas`,
-reprise automatique si le temps manque). Adresses dans les propriétés du script, jamais dans le classeur.
+reprise automatique si le temps manque). Adresses dans les propriétés du script ; celle de l'agent est aussi recopiée
+par l'appli dans la colonne **Mail** de l'onglet Effectif (créée au besoin, sens unique : la modifier à la main ne change rien).
+Les adresses des proches ne sont jamais écrites dans le classeur.
 1re fois : menu **📅 Google Agenda : synchroniser maintenant** pour accepter l'accès à Google Agenda.
 Le lien iCal (abonnement) reste pour ceux qui n'ont pas de compte Google.
 L'agenda de synchro est masqué automatiquement chez le propriétaire (il contient les gardes de tous les inscrits).
