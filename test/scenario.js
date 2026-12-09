@@ -819,4 +819,38 @@ test('Google Agenda : adresse refusée par Google retirée et bloquée, sans nou
   G.retirerAdresseAgendaMenu();
 });
 
+test('Effectif : une adresse tapée dans la colonne Mail inscrit l\'agent, une case vidée le désinscrit', () => {
+  const eff = ss.getSheetByName('Effectif'), h = eff.v.findIndex(r => r.includes('Nom'));
+  const cM = eff.v[h].indexOf('Mail'), cN = eff.v[h].indexOf('Nom');
+  assert(cM > 0, 'colonne Mail présente');
+  const ligne = eff.v.findIndex(r => r[cN] === 'BOSSET Cyril') + 1;
+  const cal = Object.values(G.__agendas)[0];
+  // saisie à la main (+ déclencheur onEdit) : synchro seulement, pas de recalcul
+  eff.set(ligne, cM + 1, ' Cyril.Test@Gmail.com ');
+  G.__declencheurs.length = 0;
+  G.surModification({ range: eff.getRange(ligne, cM + 1) });
+  assert(G.__declencheurs.includes('synchroAgendas') && !G.__declencheurs.includes('repriseRecalcul'), G.__declencheurs.join());
+  while (G.__declencheurs.includes('synchroAgendas')) G.synchroAgendas();
+  assert.strictEqual(G.apiAccueil(BOSSET).agendaGoogle, 'cyril.test@gmail.com');
+  assert(cal.actifs().filter(e => e.o.guests === 'cyril.test@gmail.com').length > 5, 'gardes envoyées');
+  // adresse mal formée : ignorée, l'inscription reste
+  eff.set(ligne, cM + 1, 'cyril.test@gmail'); G.invaliderCache_(); G.synchroAgendas_(ss, 60000);
+  assert.strictEqual(G.apiAccueil(BOSSET).agendaGoogle, 'cyril.test@gmail.com');
+  // case vidée : désinscrit, ses gardes retirées
+  eff.set(ligne, cM + 1, ''); G.invaliderCache_(); G.synchroAgendas_(ss, 60000);
+  assert(!G.apiAccueil(BOSSET).agendaGoogle);
+  assert(!cal.actifs().some(e => e.o.guests === 'cyril.test@gmail.com' && e.getTag('k')));
+  // adresse refusée tapée à la main : effacée
+  eff.set(ligne, cM + 1, 'christophe.faute@gmail.com'); G.invaliderCache_(); G.synchroAgendas_(ss, 60000);
+  assert(!G.apiAccueil(BOSSET).agendaGoogle);
+  assert.strictEqual(eff.v[ligne - 1][cM], '');
+  // l'appli et la colonne restent d'accord
+  G.apiActiverAgendaGoogle(BOSSET, 'cyril.bis@gmail.com');
+  assert.strictEqual(eff.v[ligne - 1][cM], 'cyril.bis@gmail.com');
+  const r = G.synchroAgendas_(ss, 60000);
+  assert.strictEqual(G.apiAccueil(BOSSET).agendaGoogle, 'cyril.bis@gmail.com');
+  G.apiDesactiverAgendaGoogle(BOSSET);
+  assert.strictEqual(eff.v[ligne - 1][cM], '');
+});
+
 console.log('\n' + ok + ' tests OK · ' + G.__mails.length + ' e-mails simulés');

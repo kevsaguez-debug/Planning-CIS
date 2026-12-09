@@ -1436,6 +1436,26 @@ function ecrireMailEffectif_(ss, nom, email) {
   } catch (e) { console.error('Mail dans Effectif : ' + e); }
 }
 
+/**
+ * Colonne Mail de l'effectif → inscriptions : une adresse tapée à la main inscrit l'agent, une case vidée le désinscrit.
+ * (L'appli écrit la colonne à chaque inscription : les deux restent d'accord.) Adresse mal formée : ignorée ;
+ * adresse refusée par Google : effacée.
+ */
+function reprendreMailsEffectif_(ss, d, abonnes) {
+  const refusees = adressesRefusees_(), auj = Utilities.formatDate(new Date(), d.tz, 'yyyy-MM-dd');
+  let change = false;
+  Object.keys(d.personnes).forEach(function (k) {
+    const p = d.personnes[k], m = p.mail, a = abonnes[k], actuel = (a && a.email) || '';
+    if (m === actuel) return;
+    if (m && refusees.indexOf(m) >= 0) { ecrireMailEffectif_(ss, p.nom, actuel); return; }
+    if (m && (!/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/.test(m) || (a && a.proche === m))) return;
+    if (m) { abonnes[k] = a || { nom: p.nom, depuis: auj }; abonnes[k].email = m; }
+    else { delete a.email; if (!a.proche) delete abonnes[k]; }
+    change = true;
+  });
+  if (change) enregistrerAbonnes_(abonnes);
+}
+
 // ---- Partage avec un proche (conjoint…) : ses gardes seulement, jamais l'accès à l'appli ----
 
 const PROP_PARTAGES = 'AGENDA_PARTAGES'; // { jeton de partage : clé du nom }
@@ -1618,9 +1638,10 @@ function synchroAgendas_(ss, budget) {
       Object.keys(abonnes).forEach(function (k) { if (abonnes[k].email) ecrireMailEffectif_(ss, abonnes[k].nom, abonnes[k].email); });
       props.setProperty('MAILS_EFFECTIF', '1');
     }
+    const d = lireDonnees(ss);
+    if (d.colEffectif['Mail']) reprendreMailsEffectif_(ss, d, abonnes);
     const cal = agendaSynchro_(ss, Object.keys(abonnes).length > 0);
     if (!cal) return { abonnes: 0, crees: 0, supprimes: 0, reste: 0 };
-    const d = lireDonnees(ss);
     const planning = construirePlanning(d);
     appliquerRemplacements(planning, d);
     evaluerCouverture(planning, d);

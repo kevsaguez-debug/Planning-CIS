@@ -55,7 +55,8 @@ Dans l'appli (📅 Mes gardes dans mon agenda), l'agent donne l'adresse de son c
 dans son Google Agenda en invitations (sans e-mail), depuis un agenda dédié du propriétaire « Gardes · … (synchro) ».
 Synchro quelques minutes après chaque recalcul et chaque nuit, de aujourd'hui à +120 jours (déclencheur `synchroAgendas`,
 reprise automatique si le temps manque). Adresses dans les propriétés du script ; celle de l'agent est aussi recopiée
-par l'appli dans la colonne **Mail** de l'onglet Effectif (créée au besoin, sens unique : la modifier à la main ne change rien).
+par l'appli dans la colonne **Mail** de l'onglet Effectif (créée au besoin). Elle marche dans les deux sens : une adresse tapée à la main inscrit l'agent, une case vidée le
+désinscrit (synchro seulement, sans recalcul du planning ; adresse mal formée ignorée, adresse refusée effacée).
 Les adresses des proches ne sont jamais écrites dans le classeur.
 1re fois : menu **📅 Google Agenda : synchroniser maintenant** pour accepter l'accès à Google Agenda.
 Le lien iCal (abonnement) reste pour ceux qui n'ont pas de compte Google.

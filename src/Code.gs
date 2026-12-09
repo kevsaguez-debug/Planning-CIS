@@ -251,6 +251,16 @@ function surModification(e) {
     sh.getRange(e.range.getRow(), 2).setValue(false);
     ss.toast('Recalcul de toute l\'année en cours (1 à 2 minutes)…', '🚒 Planning', 10);
   }
+  // Colonne Mail de l'effectif : seulement la synchro Google Agenda (pas de recalcul du planning).
+  if (nom === ONGLET.EFFECTIF && e.range.getNumColumns() === 1) {
+    const haut = sh.getRange(1, 1, Math.min(5, sh.getLastRow()), sh.getLastColumn()).getValues();
+    const ent = haut.filter(function (r) { return r.map(function (x) { return String(x).trim(); }).indexOf('Nom') >= 0; })[0] || [];
+    if (ent.map(function (x) { return String(x).trim(); }).indexOf('Mail') + 1 === e.range.getColumn()) {
+      programmerSynchro_();
+      ss.toast('Adresse notée : Google Agenda mis à jour d\'ici une minute.', '📅 Google Agenda', 6);
+      return;
+    }
+  }
   // Paramètres, Gardes, Trinômes, Effectif, Calendrier modifiés à la main : tout est recalculé.
   if ([ONGLET.PARAM, ONGLET.GARDES, ONGLET.TRI, ONGLET.EFFECTIF, ONGLET.CAL].indexOf(nom) >= 0) generer(ss, null);
 }
@@ -723,7 +733,7 @@ function lireDonnees(ss, depuisCache) {
   d.colEffectif = {};
   ent.forEach(function (n, j) { if (n) d.colEffectif[n] = j + 1; });
   const cNom = col('Nom'), cGarde = col('Garde') >= 0 ? col('Garde') : col('Équipe');
-  const cPermis = col('Permis'), cFonc = col('Fonction'), cStag = col('Stagiaire'), cGrade = col('Grade'), cRem = col('Remarque');
+  const cPermis = col('Permis'), cFonc = col('Fonction'), cStag = col('Stagiaire'), cGrade = col('Grade'), cRem = col('Remarque'), cMail = col('Mail');
   d.personnes = {};
   for (let i = h + 1; i < e.length; i++) {
     const nom = nettoyer(e[i][cNom]);
@@ -739,6 +749,7 @@ function lireDonnees(ss, depuisCache) {
       nom: nom, garde: garde, grade: cGrade >= 0 ? nettoyer(e[i][cGrade]) : '', fonction: fonction, permis: permis,
       comps: fermeture(comps), renseigne: renseigne, ligne: i + 1, remarque: cRem >= 0 ? nettoyer(e[i][cRem]) : '',
       stagiaire: cStag >= 0 && e[i][cStag] === true,
+      mail: cMail >= 0 ? String(e[i][cMail] || '').trim().toLowerCase() : '',
       disponible: !/^(parti|en disponibilit)/i.test(garde),
     };
   }
