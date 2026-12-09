@@ -72,9 +72,29 @@ révocable : il ne donne jamais accès à l'appli. Le lien personnel `?id=…&ag
 - **Effectif › Mail** : l'adresse de chacun (carnet du centre). L'appli l'écrit quand un agent donne son Gmail.
 - **Effectif › Agenda Google** (case) : cochée = ses gardes arrivent dans son Google Agenda. Décochée = désinscrit
   (l'adresse reste). Modifier ces deux colonnes ne relance que la synchro, pas le recalcul du planning.
-- **Gardes › Prévenus des absences** : des **noms** de l'effectif (« BONNEFOY Benoît, PATRU Marion »), adresse prise
-  dans Effectif › Mail. Une adresse directe reste acceptée (boîte partagée…). Dans l'appli, un nom sans adresse est signalé.
+- **Prévenus des absences** : case **Effectif › Prévenu des absences** (après le menu « Tout régler dans Effectif »),
+  sinon des **noms** dans Gardes › Prévenus. L'adresse est prise dans Effectif › Mail ; dans l'appli, un nom sans adresse est signalé.
 - **Paramètres › E-mail du super admin** : vide = l'adresse du super admin dans Effectif › Mail.
+
+## Tout dans Effectif (trinômes, rôles, prévenus)
+
+Menu **🚒 Planning › 🧩 Tout régler dans Effectif** (une seule fois) : ajoute à la fin d'Effectif
+- **Trinôme** : T1, T2 ou T3 dans sa garde ; vide = hors trinôme (DISPO) ;
+- **Rôle** : Chef de garde, Adjoint (ils gèrent la garde dans l'appli) ou Stagiaire de garde (stagiaire par défaut) ;
+- **Prévenu des absences** : case cochée = e-mail à chaque absence ou renfort de sa garde.
+
+Les valeurs sont reprises des onglets Gardes et Trinômes, puis ces deux onglets sont **masqués** : Gardes ne garde que
+« garde active », l'AST1 du mardi / mercredi / jeudi (réglée dans l'appli) et le lien du tableur de la garde ; Trinômes
+devient l'historique calculé (le passé n'est jamais recalculé). Avant d'écrire, le menu vérifie en mémoire que les trinômes
+de toutes les dates restent identiques : sinon il n'écrit rien et dit pourquoi. Planning et invitations Google Agenda ne
+bougent donc pas (aucun e-mail aux agents).
+
+Ensuite :
+- changer un trinôme : la colonne Trinôme (effet immédiat), ou l'appli › Mon équipe › Trinômes (à partir d'une date :
+  mouvements « Trinôme » datés, visibles dans l'onglet Mouvements) ;
+- changer de garde : l'agent sort de son trinôme, de son rôle et des prévenus de l'ancienne garde (à la date prévue) ;
+  dans sa nouvelle garde, il est hors trinôme jusqu'à ce qu'on le place ;
+- chef, adjoint, stagiaire de garde, prévenus : colonne Rôle / case Prévenu, ou l'appli › Réglages.
 
 ## Qui voit quoi
 
@@ -86,6 +106,7 @@ révocable : il ne donne jamais accès à l'appli. Le lien personnel `?id=…&ag
 
 ```bash
 node test/scenario.js
+node test/effectif.js   # tout dans Effectif : passage, trinômes, réglages, changement de garde
 node test/captures.js /chemin/sortie   # nécessite Playwright
 GARDE=1 node test/apercu.js /chemin/sortie "Janvier 2027"   # aperçu du tableur de la garde 1 (hors dépôt : contient des noms)
 ```

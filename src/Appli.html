@@ -905,10 +905,20 @@
   // ----- Réglages -----
   function vueReglages(q) {
     var r = q.reglages, T = ['T1', 'T2', 'T3'];
-    var tous = q.candidatsTrinome.map(function (c) { return c.nom; });
-    var h = '<label class="champ">Stagiaire par défaut (sur toutes les gardes)<select id="r_stag">' + options(q.stagiaires, r.stagiaireDefaut, 'Aucun') + '</select></label>' +
-      '<label class="champ">Prévenus des absences (noms, séparés par des virgules)<textarea id="r_mails" placeholder="BONNEFOY Benoît, PATRU Marion…">' + esc(r.notifications) + '</textarea></label>' +
-      ((r.sansMail || []).length ? '<div class="avert" style="margin:-4px 0 10px">Sans adresse dans l\'effectif (ne reçoit rien) : ' + esc(r.sansMail.join(', ')) + '</div>' : '') +
+    var tous = r.roles ? r.membres : q.candidatsTrinome.map(function (c) { return c.nom; });
+    var h = '<label class="champ">Stagiaire par défaut (sur toutes les gardes)<select id="r_stag">' + options(q.stagiaires, r.stagiaireDefaut, 'Aucun') + '</select></label>';
+    if (r.effectif) {
+      // une case par agent de la garde (colonne « Prévenu des absences » de l'effectif)
+      h += '<div class="etiquette">Prévenus des absences (e-mail)</div><div class="carte" style="display:flex;flex-direction:column;gap:6px">' +
+        r.prevenus.map(function (x, i) {
+          return '<div class="case' + (x.coche ? ' on' : '') + '" role="checkbox" aria-checked="' + !!x.coche + '" tabindex="0" onclick="S.eq.reglages.prevenus[' + i + '].coche=!S.eq.reglages.prevenus[' + i + '].coche;this.classList.toggle(\'on\');this.querySelector(\'.coche\').innerHTML=S.eq.reglages.prevenus[' + i + '].coche?ICONE.coche:\'\'"><span class="coche">' +
+            (x.coche ? ICONE.coche : '') + '</span>' + esc(x.nom) + (x.mail ? '' : ' <span class="det">(pas d\'adresse : ne reçoit rien)</span>') + '</div>';
+        }).join('') + '</div>';
+    } else {
+      h += '<label class="champ">Prévenus des absences (noms, séparés par des virgules)<textarea id="r_mails" placeholder="BONNEFOY Benoît, PATRU Marion…">' + esc(r.notifications) + '</textarea></label>' +
+        ((r.sansMail || []).length ? '<div class="avert" style="margin:-4px 0 10px">Sans adresse dans l\'effectif (ne reçoit rien) : ' + esc(r.sansMail.join(', ')) + '</div>' : '');
+    }
+    h +=
       '<div class="etiquette">Astreinte 1 (AST1) en semaine</div>' +
       (r.ast1Confirme ? '' : '<div class="avert" style="margin-bottom:8px">À confirmer : indique quel trinôme fait l\'AST1 chaque soir de semaine, puis enregistre.</div>') +
       '<div class="carte" style="display:flex;flex-direction:column;gap:10px">' +
@@ -940,7 +950,8 @@
     if (v('r_mardi') && (v('r_mardi') === v('r_mercredi') || v('r_mardi') === v('r_jeudi') || v('r_mercredi') === v('r_jeudi'))) {
       alert('Mardi, mercredi et jeudi : choisis trois trinômes différents.'); return;
     }
-    var data = { stagiaireDefaut: v('r_stag'), notifications: v('r_mails'),
+    var r = S.eq.reglages;
+    var data = { stagiaireDefaut: v('r_stag'), notifications: r.effectif ? r.prevenus.filter(function (x) { return x.coche; }).map(function (x) { return x.nom; }) : v('r_mails'),
       p1: { mardi: v('r_mardi'), mercredi: v('r_mercredi'), jeudi: v('r_jeudi'), lundi: v('r_lundi'), weekend: v('r_weekend') },
       chef: v('r_chef'), adjoint: v('r_adjoint'), active: S.eq.reglages.active };
     charge('Enregistrement et mise à jour du planning…');

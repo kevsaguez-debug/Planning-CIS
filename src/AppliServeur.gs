@@ -913,7 +913,11 @@ function apiEquipe(jeton, garde) {
   }
   if (garde === 'HG') return out;
   const G = d.gardes[garde];
+  const membres = Object.keys(d.personnes).map(function (k) { return d.personnes[k]; }).filter(function (p) { return p.garde === garde; })
+    .sort(function (a, b) { return a.ligne - b.ligne; });
   out.reglages = { active: G.active, chef: G.chef, adjoint: G.adjoint, stagiaireDefaut: G.stagiaireDefaut, notifications: G.prevenus.join(', '), sansMail: G.sansMail,
+    effectif: !!d.prevenusEffectif, roles: !!d.rolesEffectif, membres: membres.map(function (p) { return p.nom; }),
+    prevenus: d.prevenusEffectif ? membres.map(function (p) { return { nom: p.nom, coche: !!p.prevenu, mail: EMAIL_RE.test(p.mail) }; }) : [],
     noms: nomsTrinomes_(d, garde),
     ast1Confirme: !!PropertiesService.getScriptProperties().getProperty('AST1_OK_' + garde),
     p1: { mardi: 'T' + (G.p1Fixe[2] + 1), mercredi: 'T' + (G.p1Fixe[3] + 1), jeudi: 'T' + (G.p1Fixe[4] + 1), lundi: 'T' + (G.p1Lundi + 1), weekend: 'T' + (G.p1Weekend + 1) } };
@@ -926,11 +930,16 @@ function apiEquipe(jeton, garde) {
   versions.forEach(function (v, i) { v.etat = i < courante ? 'passee' : i === courante ? 'en cours' : 'à venir'; });
   out.trinomes = versions;
   out.candidatsTrinome = Object.keys(d.personnes).map(function (k) { return d.personnes[k]; })
-    .filter(function (p) { return p.disponible && !p.stagiaire && (p.garde === garde || ctx.superAdmin); })
+    .filter(function (p) {
+      if (!p.disponible || p.stagiaire) return false;
+      // mode Effectif : seulement les agents de la garde (ou qui y arrivent par un changement prévu)
+      if (d.modeEffectif) return p.garde === garde || d.mouvements.some(function (m) { return !m.applique && m.champ === 'Garde' && gardeDe(m.valeur) === garde && cleNom(m.agent) === cleNom(p.nom); });
+      return p.garde === garde || ctx.superAdmin;
+    })
     .sort(function (a, b) { return (a.garde === garde ? 0 : 1) - (b.garde === garde ? 0 : 1) || (cleNom(a.nom) < cleNom(b.nom) ? -1 : 1); })
     .map(function (p) { return { nom: p.nom, info: libGarde(p.garde) + ' · ' + resumeComps_(p) }; });
   out.stagiaires = Object.keys(d.personnes).map(function (k) { return d.personnes[k]; })
-    .filter(function (p) { return p.disponible && p.stagiaire; }).map(function (p) { return p.nom; }).sort();
+    .filter(function (p) { return p.disponible && p.stagiaire && (!d.rolesEffectif || p.garde === garde); }).map(function (p) { return p.nom; }).sort();
   return out;
 }
 
@@ -1159,10 +1168,15 @@ function apiEnregistrerAgent(jeton, data) {
         } else {
           ecrireChampEffectif(ss, d, p, 'Garde', garde);
           modifs.push('Garde : ' + libGarde(p.garde) + ' → ' + libGarde(garde));
+          if (d.modeEffectif) quitterGardeEffectif_(ss, d, p);
         }
         // Il sort de ses trinômes à la date du changement
         const kDepart = effet && effet > ctx.aujourdhui ? effet : ctx.aujourdhui;
-        retirerDesTrinomes_(ss, d, p.nom, kDepart, garde, ctx.nom).forEach(function (m) { avert.push(m); });
+        if (d.modeEffectif) {
+          // mode Effectif : sa nouvelle garde le compte hors trinôme (DISPO) jusqu'à ce qu'on le place
+          if (p.trinome && /^[1-4]$/.test(p.garde)) avert.push(p.nom + ' sort du trinôme ' + p.trinome + ' de la garde ' + p.garde + ' à partir du ' + kDepart.split('-').reverse().join('/') + ' : le trinôme est à compléter.');
+          if (/^[1-4]$/.test(garde)) avert.push('Dans la garde ' + garde + ', ' + nomCourt(p.nom) + ' est hors trinôme (DISPO) : place-le dans Mon équipe › Trinômes si besoin.');
+        } else retirerDesTrinomes_(ss, d, p.nom, kDepart, garde, ctx.nom).forEach(function (m) { avert.push(m); });
         moisDepart = kDepart;
         GARDES_IDS.forEach(function (g) {
           if (g === garde) return;
@@ -1182,6 +1196,13 @@ function apiEnregistrerAgent(jeton, data) {
   } finally {
     lock.releaseLock();
   }
+}
+
+/** Mode Effectif : un agent change de garde, il perd son trinôme, son rôle et « prévenu des absences » de l'ancienne. */
+function quitterGardeEffectif_(ss, d, p) {
+  if (d.modeEffectif && p.trinome) ecrireChampEffectif(ss, d, p, COL_TRINOME, '');
+  if (d.rolesEffectif && p.role) ecrireChampEffectif(ss, d, p, COL_ROLE, '');
+  if (d.prevenusEffectif && p.prevenu) ecrireChampEffectif(ss, d, p, COL_PREVENU, false);
 }
 
 /** Lien personnel d'un agent pour le lui envoyer (nouveau = révoque l'ancien). */
@@ -1218,15 +1239,19 @@ function apiEnregistrerTrinomes(jeton, garde, depuis, liste) {
         vus[cleNom(n)] = true;
       });
     });
+    let kTab = k;
+    if (d.modeEffectif) kTab = enregistrerTrinomesEffectif_(ctx, garde, k, liste);
     const sh = feuille(ss, ONGLET.TRI);
     const v = sh.getDataRange().getValues();
     for (let i = v.length - 1; i >= 1; i--) {
-      if (gardeDe(v[i][0]) === garde && (cleDate(v[i][1], d.tz) || '0000-00-00') === k) sh.deleteRow(i + 1);
+      if (gardeDe(v[i][0]) === garde && (cleDate(v[i][1], d.tz) || '0000-00-00') === kTab) sh.deleteRow(i + 1);
     }
+    // mode Effectif : l'onglet (masqué) garde le nom affiché et l'ordre choisis ; la composition vient d'Effectif et des Mouvements
     const lignes = liste.map(function (t, i) {
-      return [garde, dateMidi(k), 'T' + (i + 1), nettoyer(t.nom) || 'T' + (i + 1), t.membres[0] || '', t.membres[1] || '', t.membres[2] || ''];
+      return [garde, dateMidi(kTab), 'T' + (i + 1), nettoyer(t.nom) || 'T' + (i + 1), t.membres[0] || '', t.membres[1] || '', t.membres[2] || ''];
     });
     sh.getRange(Math.max(sh.getLastRow(), 1) + 1, 1, 3, ENTETE_TRI.length).setValues(lignes);
+    invaliderCache_();
     journaliser(ss, ctx.nom, garde, '', 'Trinômes à partir du ' + k.split('-').reverse().join('/') + ' : ' +
       liste.map(function (t, i) { return 'T' + (i + 1) + ' ' + nettoyer(t.nom) + ' (' + t.membres.map(nomCourt).join(', ') + ')'; }).join(' · '));
     if (!ctx.superAdmin) notifierAdmin_(ctx, '[Garde ' + garde + '] Trinômes modifiés à partir du ' + k.split('-').reverse().join('/'), '<p>Par ' + echapper_(ctx.nom) + '</p>');
@@ -1239,11 +1264,60 @@ function apiEnregistrerTrinomes(jeton, garde, depuis, liste) {
   }
 }
 
+/**
+ * Mode Effectif : la composition voulue à partir du jour k est écrite dans Effectif › Trinôme (si elle vaut dès aujourd'hui)
+ * ou en mouvements « Trinôme » datés (si elle est à venir). Renvoie la date de la version à noter dans l'onglet Trinômes.
+ */
+function enregistrerTrinomesEffectif_(ctx, garde, k, liste) {
+  const d = ctx.d, ss = ctx.ss, base = baseTrinomes_(d);
+  if (k < ctx.aujourdhui) throw new Error('Les gardes passées ne changent pas : choisis une date à partir d\'aujourd\'hui.');
+  const kEff = k < base ? base : k;
+  const voulu = {};
+  liste.forEach(function (t, i) {
+    t.membres.forEach(function (n) {
+      const p = d.personnes[cleNom(n)];
+      const g = gardeAu_(d, p, kEff);
+      if (g !== garde) throw new Error(p.nom + ' n\'est pas dans la garde ' + garde + ' au ' + kEff.split('-').reverse().join('/') +
+        ' (' + libGarde(g) + '). Change d\'abord sa garde dans sa fiche.');
+      voulu[cleNom(p.nom)] = 'T' + (i + 1);
+    });
+  });
+  // composition en vigueur ce jour-là, pour cette garde
+  const actuel = {};
+  trinomesAu(d, garde, kEff).forEach(function (t, i) { t.membres.forEach(function (n) { actuel[cleNom(n)] = 'T' + (i + 1); }); });
+  const concernes = Object.keys(voulu).concat(Object.keys(actuel)).filter(function (x, i, a) { return a.indexOf(x) === i && d.personnes[x]; });
+  // mouvements « Trinôme » déjà prévus ce jour-là pour ces agents : remplacés
+  const shM = feuille(ss, ONGLET.MVT);
+  const supprimes = d.mouvements.filter(function (m) { return !m.applique && m.champ === 'Trinôme' && m.cle === kEff && concernes.indexOf(cleNom(m.agent)) >= 0; });
+  supprimes.map(function (m) { return m.ligne; }).sort(function (a, b) { return b - a; }).forEach(function (l) { shM.deleteRow(l); });
+  const sansMvt = function (x) { return !d.mouvements.some(function (m) { return !m.applique && m.cle && m.cle <= kEff && cleNom(m.agent) === x && (m.champ === 'Garde' || m.champ === 'Trinôme'); }); };
+  const nouveaux = [];
+  concernes.forEach(function (x) {
+    const p = d.personnes[x], val = voulu[x] || '';
+    const refait = supprimes.some(function (m) { return cleNom(m.agent) === x; });
+    if (!refait && (actuel[x] || '') === val) return;
+    if (kEff === base && sansMvt(x)) ecrireChampEffectif(ss, d, p, COL_TRINOME, val); // dès aujourd'hui : directement dans Effectif
+    else nouveaux.push([dateMidi(kEff), p.nom, 'Trinôme', val || 'Aucun', ctx.nom, new Date(), '']);
+  });
+  if (nouveaux.length) shM.getRange(shM.getLastRow() + 1, 1, nouveaux.length, ENTETE_MVT.length).setValues(nouveaux);
+  return kEff;
+}
+
 /** Supprime une composition future des trinômes. */
 function apiSupprimerTrinomes(jeton, garde, depuis) {
   const ctx = contexte_(jeton);
   exigerGestion_(ctx, garde);
   if (!(depuis > ctx.aujourdhui)) throw new Error('Seule une composition à venir peut être supprimée.');
+  if (ctx.d.modeEffectif) {
+    const d = ctx.d;
+    const mvts = d.mouvements.filter(function (m) { const p = d.personnes[cleNom(m.agent)]; return !m.applique && m.cle === depuis && p && (gardeAu_(d, p, depuis) === garde || gardeDe(p.garde) === garde); });
+    const tri = mvts.filter(function (m) { return m.champ === 'Trinôme'; });
+    const gardes = mvts.filter(function (m) { return m.champ === 'Garde'; });
+    if (!tri.length && gardes.length) throw new Error('Cette composition vient d\'un changement de garde prévu le ' + depuis.split('-').reverse().join('/') + ' (' +
+      gardes.map(function (m) { return nomCourt(m.agent); }).join(', ') + ') : annule-le dans la fiche de l\'agent (Mon équipe › Agents).');
+    const shM = feuille(ctx.ss, ONGLET.MVT);
+    tri.map(function (m) { return m.ligne; }).sort(function (a, b) { return b - a; }).forEach(function (l) { shM.deleteRow(l); });
+  }
   const sh = feuille(ctx.ss, ONGLET.TRI);
   const v = sh.getDataRange().getValues();
   for (let i = v.length - 1; i >= 1; i--) if (gardeDe(v[i][0]) === garde && cleDate(v[i][1], ctx.d.tz) === depuis) sh.deleteRow(i + 1);
@@ -1281,16 +1355,43 @@ function apiEnregistrerReglages(jeton, garde, data) {
     modifs.push(lib + ' : ' + (nettoyer(ancien) || '—') + ' → ' + (nettoyer(nouveau) || '—'));
   };
   if (!G.ligne) throw new Error('Ligne de la garde ' + garde + ' absente de l\'onglet Gardes.');
-  ecrire(6, 'Stagiaire par défaut', G.stagiaireDefaut, data.stagiaireDefaut || '');
+  const d = ctx.d;
+  // Mode Effectif : rôle dans la garde = colonne Effectif › Rôle (une personne de la garde)
+  const role = function (r, lib, ancien, nouveau) {
+    if (cleNom(ancien) === cleNom(nouveau)) return;
+    const pn = nouveau ? d.personnes[cleNom(nouveau)] : null;
+    if (nouveau && !pn) throw new Error(nouveau + ' n\'est pas dans l\'effectif.');
+    if (pn && pn.garde !== garde) throw new Error(lib + ' : ' + pn.nom + ' n\'est pas dans la garde ' + garde + '.');
+    const pa = ancien ? d.personnes[cleNom(ancien)] : null;
+    if (pa && pa.role === r) { ecrireChampEffectif(ctx.ss, d, pa, COL_ROLE, ''); pa.role = ''; }
+    if (pn) {
+      if (pn.role && pn.role !== r) modifs.push(pn.nom + ' n\'est plus ' + pn.role.toLowerCase());
+      ecrireChampEffectif(ctx.ss, d, pn, COL_ROLE, r); pn.role = r;
+    }
+    modifs.push(lib + ' : ' + (nettoyer(ancien) || '—') + ' → ' + (nettoyer(nouveau) || '—'));
+  };
+  if (d.rolesEffectif) role(ROLES[2], 'Stagiaire par défaut', G.stagiaireDefaut, nettoyer(data.stagiaireDefaut));
+  else ecrire(6, 'Stagiaire par défaut', G.stagiaireDefaut, data.stagiaireDefaut || '');
   // Prévenus des absences : des noms de l'effectif (leur adresse est dans Effectif › Mail), ou des adresses
   const prevenus = [];
-  String(data.notifications || '').split(/\s*[,;\n]\s*/).map(nettoyer).filter(String).forEach(function (x) {
-    if (/@/.test(x)) { if (!EMAIL_RE.test(x)) throw new Error('Adresse e-mail invalide : ' + x); prevenus.push(x.toLowerCase()); return; }
-    const p = personneParNom(ctx.d, x);
+  (Array.isArray(data.notifications) ? data.notifications : String(data.notifications || '').split(/\s*[,;\n]\s*/)).map(nettoyer).filter(String).forEach(function (x) {
+    if (/@/.test(x)) {
+      if (d.prevenusEffectif) throw new Error('« ' + x + ' » : coche plutôt la personne (son adresse se met dans sa fiche ou dans Effectif › Mail).');
+      if (!EMAIL_RE.test(x)) throw new Error('Adresse e-mail invalide : ' + x); prevenus.push(x.toLowerCase()); return;
+    }
+    const p = personneParNom(d, x);
     if (!p) throw new Error('« ' + x + ' » n\'est pas dans l\'effectif. Écris le nom complet (ex. BONNEFOY Benoît).');
+    if (d.prevenusEffectif && p.garde !== garde) throw new Error(p.nom + ' n\'est pas dans la garde ' + garde + '.');
     if (prevenus.indexOf(p.nom) < 0) prevenus.push(p.nom);
   });
-  ecrire(12, 'Prévenus des absences', G.prevenus.join(', '), prevenus.join(', '));
+  if (d.prevenusEffectif) {
+    const avant = G.prevenus.slice();
+    Object.keys(d.personnes).forEach(function (k) {
+      const p = d.personnes[k], veut = prevenus.indexOf(p.nom) >= 0;
+      if (p.garde === garde && !!p.prevenu !== veut) ecrireChampEffectif(ctx.ss, d, p, COL_PREVENU, veut);
+    });
+    if (avant.map(cleNom).sort().join() !== prevenus.map(cleNom).sort().join()) modifs.push('Prévenus des absences : ' + (avant.join(', ') || '—') + ' → ' + (prevenus.join(', ') || '—'));
+  } else ecrire(12, 'Prévenus des absences', G.prevenus.join(', '), prevenus.join(', '));
   const p1 = data.p1 || {};
   if (p1.mardi && (p1.mardi === p1.mercredi || p1.mardi === p1.jeudi || p1.mercredi === p1.jeudi)) {
     throw new Error('Mardi, mercredi et jeudi : il faut trois trinômes différents en AST1.');
@@ -1299,9 +1400,15 @@ function apiEnregistrerReglages(jeton, garde, data) {
    [10, 'AST1 du 1er lundi', G.p1Lundi, p1.lundi], [11, 'AST1 du 1er week-end', G.p1Weekend, p1.weekend]].forEach(function (x) {
     if (T.indexOf(x[3]) >= 0) ecrire(x[0], x[1], T[x[2]], x[3]);
   });
+  if (ctx.superAdmin && d.rolesEffectif) {
+    if (data.chef !== undefined) role(ROLES[0], 'Chef', G.chef, nettoyer(data.chef));
+    if (data.adjoint !== undefined) role(ROLES[1], 'Adjoint', G.adjoint, nettoyer(data.adjoint));
+  }
   if (ctx.superAdmin) {
-    ecrire(4, 'Chef', G.chef, data.chef || '');
-    ecrire(5, 'Adjoint', G.adjoint, data.adjoint || '');
+    if (!d.rolesEffectif) {
+      ecrire(4, 'Chef', G.chef, data.chef || '');
+      ecrire(5, 'Adjoint', G.adjoint, data.adjoint || '');
+    }
     if (data.active !== undefined && !!data.active !== !!G.active) { sh.getRange(G.ligne, 2).setValue(!!data.active); modifs.push(data.active ? 'Garde activée' : 'Garde désactivée'); }
   }
   if (data.p1 && data.p1.mardi) PropertiesService.getScriptProperties().setProperty('AST1_OK_' + garde, nettoyer(ctx.nom) + ' · ' + Utilities.formatDate(new Date(), ctx.d.tz, 'dd/MM/yyyy'));
@@ -1454,40 +1561,64 @@ function apiDesactiverAgendaGoogle(jeton) {
  */
 function ecrireEffectif_(ss, nom, valeurs) {
   try {
-    const sh = feuille(ss, ONGLET.EFFECTIF);
-    if (!sh) return;
-    let v = sh.getDataRange().getValues();
-    let h = 0;
-    while (h < v.length && v[h].map(function (x) { return String(x).trim(); }).indexOf('Nom') < 0) h++;
-    if (h >= v.length) return;
-    const entete = function () { return v[h].map(function (x) { return String(x).trim(); }); };
-    const cNom = entete().indexOf('Nom');
-    const colonne = function (titre) {
-      let ent = entete(), c = ent.indexOf(titre);
-      if (c >= 0) return c;
-      let der = ent.length - 1;
-      while (der > 0 && !ent[der]) der--;
-      c = der + 1;
-      if (c + 1 > sh.getMaxColumns()) sh.insertColumnsAfter(sh.getMaxColumns(), 1);
-      sh.getRange(h + 1, c + 1).setValue(titre);
-      try { sh.getRange(h + 1, der + 1).copyTo(sh.getRange(h + 1, c + 1), SpreadsheetApp.CopyPasteType.PASTE_FORMAT, false); } catch (e) {}
-      try { sh.setColumnWidth(c + 1, titre === 'Mail' ? 220 : 110); } catch (e) {}
-      if (titre === COL_AGENDA && v.length > h + 1) {
-        try { sh.getRange(h + 2, c + 1, v.length - h - 1, 1).insertCheckboxes(); } catch (e) {}
-      }
-      v = sh.getDataRange().getValues();
-      while (v[h].length <= c) v[h].push('');
-      return c;
-    };
     const cols = {};
-    ['Mail', COL_AGENDA].forEach(function (t) { if (t in valeurs) cols[t] = colonne(t); });
+    Object.keys(valeurs).forEach(function (t) { cols[t] = colonneEffectif_(ss, t); });
+    const sh = feuille(ss, ONGLET.EFFECTIF);
+    const v = sh.getDataRange().getValues();
+    const h = ligneEnteteEffectif_(v);
+    if (h < 0) return;
+    const cNom = v[h].map(function (x) { return String(x).trim(); }).indexOf('Nom');
     for (let i = h + 1; i < v.length; i++) {
       if (!nom || cleNom(nettoyer(v[i][cNom])) !== cleNom(nom)) continue; // nom vide : création des colonnes seulement
-      Object.keys(cols).forEach(function (t) { sh.getRange(i + 1, cols[t] + 1).setValue(t === COL_AGENDA ? !!valeurs[t] : (valeurs[t] || '')); });
+      Object.keys(cols).forEach(function (t) {
+        const caseACocher = t === COL_AGENDA || t === COL_PREVENU;
+        sh.getRange(i + 1, cols[t]).setValue(caseACocher ? !!valeurs[t] : (valeurs[t] || ''));
+      });
       break;
     }
     invaliderCache_();
   } catch (e) { console.error('Écriture dans Effectif : ' + e); }
+}
+
+/** Ligne d'en-tête de l'effectif (celle qui contient « Nom »), 0-based ; -1 si absente. */
+function ligneEnteteEffectif_(v) {
+  for (let h = 0; h < v.length; h++) if (v[h].map(function (x) { return String(x).trim(); }).indexOf('Nom') >= 0) return h;
+  return -1;
+}
+
+/**
+ * Numéro (1-based) de la colonne « titre » de l'effectif ; la crée à la fin si elle n'existe pas
+ * (Mail, Agenda Google, Trinôme, Rôle, Prévenu des absences), avec sa liste ou ses cases à cocher.
+ */
+function colonneEffectif_(ss, titre) {
+  const sh = feuille(ss, ONGLET.EFFECTIF);
+  const v = sh.getDataRange().getValues();
+  const h = ligneEnteteEffectif_(v);
+  if (h < 0) throw new Error('En-tête de l\'effectif introuvable.');
+  const ent = v[h].map(function (x) { return String(x).trim(); });
+  let c = ent.indexOf(titre);
+  if (c >= 0) return c + 1;
+  let der = ent.length - 1;
+  while (der > 0 && !ent[der]) der--;
+  c = der + 1;
+  if (c + 1 > sh.getMaxColumns()) sh.insertColumnsAfter(sh.getMaxColumns(), 1);
+  sh.getRange(h + 1, c + 1).setValue(titre);
+  try { sh.getRange(h + 1, der + 1).copyTo(sh.getRange(h + 1, c + 1), SpreadsheetApp.CopyPasteType.PASTE_FORMAT, false); } catch (e) {}
+  try { sh.setColumnWidth(c + 1, titre === 'Mail' ? 220 : titre === COL_ROLE ? 140 : titre === COL_TRINOME ? 80 : 110); } catch (e) {}
+  const n = Math.max(v.length - h - 1, 1) + 30;
+  try {
+    const plage = sh.getRange(h + 2, c + 1, n, 1);
+    if (titre === COL_AGENDA || titre === COL_PREVENU) plage.insertCheckboxes();
+    if (titre === COL_TRINOME) plage.setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(['T1', 'T2', 'T3'], true).setAllowInvalid(true)
+      .setHelpText('T1, T2 ou T3 dans sa garde. Vide = hors trinôme (DISPO).').build());
+    if (titre === COL_ROLE) plage.setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(ROLES, true).setAllowInvalid(true).build());
+    if (titre === COL_TRINOME || titre === COL_ROLE || titre === COL_PREVENU) plage.setHorizontalAlignment('center');
+  } catch (e) {}
+  if (titre === COL_TRINOME) try { sh.getRange(h + 1, c + 1).setNote('T1, T2 ou T3 : le trinôme de l\'agent dans SA garde. Vide = hors trinôme (DISPO). ' +
+    'Changement à une date précise : onglet Mouvements, « Trinôme ».'); } catch (e) {}
+  if (titre === COL_ROLE) try { sh.getRange(h + 1, c + 1).setNote('Chef de garde, Adjoint (ils gèrent la garde dans l\'appli) ou Stagiaire de garde (stagiaire par défaut).'); } catch (e) {}
+  if (titre === COL_PREVENU) try { sh.getRange(h + 1, c + 1).setNote('Coché = reçoit un e-mail à chaque absence ou renfort de SA garde (adresse : colonne Mail).'); } catch (e) {}
+  return c + 1;
 }
 
 /**

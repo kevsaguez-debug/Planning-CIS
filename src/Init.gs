@@ -44,8 +44,8 @@ const INIT = {
   // [Garde, Actif, Chef, Adjoint, Stagiaire par défaut, AST1 mar, mer, jeu, 1er lundi, 1er WE, notifications, planning jusqu'au]
   gardes: [
     // AST1 fixe en semaine : G1 = mardi Kevin (T1), mercredi Marion (T2), jeudi Benoît (T3). Autres gardes : à confirmer par le chef dans l'appli.
-    ['1', true, 'SAGUEZ Kevin', 'BONNEFOY Benoît', 'GRANGER Noé', 'T1', 'T2', 'T3', 'T1', 'T1', 'kevsaguez@gmail.com'],
-    ['2', true, 'RION Thierry', 'GIGANTE Eric', 'HOTTIN Noé', 'T2', 'T3', 'T1', 'T1', 'T1', 'ericgigante85@gmail.com, FabienBoyat@gmail.com, marydus16@gmail.com'],
+    ['1', true, 'SAGUEZ Kevin', 'BONNEFOY Benoît', 'GRANGER Noé', 'T1', 'T2', 'T3', 'T1', 'T1', 'SAGUEZ Kevin, BONNEFOY Benoît, PATRU Marion'],
+    ['2', true, 'RION Thierry', 'GIGANTE Eric', 'HOTTIN Noé', 'T2', 'T3', 'T1', 'T1', 'T1', 'GIGANTE Eric, BOYAT Fabien, DUSSOULIER Marylène'],
     ['3', false, 'LAMIRAL Frédéric', 'GARAUDE Cyril', '', 'T2', 'T3', 'T1', 'T1', 'T1', ''],
     ['4', true, 'BROYER Christophe', 'BROYER Emilien', 'GRANGER Baptiste', 'T2', 'T3', 'T1', 'T1', 'T1', '', '2027-03-31'],
   ],
@@ -316,6 +316,14 @@ function formaterEffectif(ss) {
 /** Trie l'effectif : garde 1 → 4 puis hors garde ; chefs d'agrès d'abord ; stagiaires et ISP à la fin de leur garde. */
 /** {cleNom: 0 = chef, 1 = adjoint} d'après l'onglet Gardes (ou les valeurs de départ s'il n'existe pas encore). */
 function chefsAdjoints_(ss) {
+  try {
+    const d = lireDonnees(ss);
+    if (d.rolesEffectif) { // rôles dans l'effectif
+      const out = {};
+      GARDES_IDS.forEach(function (g) { if (d.gardes[g].adjoint) out[cleNom(d.gardes[g].adjoint)] = 1; if (d.gardes[g].chef) out[cleNom(d.gardes[g].chef)] = 0; });
+      return out;
+    }
+  } catch (e) { /* onglets incomplets (initialisation) : comme avant */ }
   const sh = ss.getSheetByName(ONGLET.GARDES);
   const lignes = sh && sh.getLastRow() > 1 ? sh.getRange(2, 1, sh.getLastRow() - 1, 5).getValues().map(function (r) { return [r[3], r[4]]; })
     : INIT.gardes.map(function (g) { return [g[2], g[3]]; });
@@ -590,11 +598,18 @@ function appliquerMouvementsDus(ss) {
     let resultat;
     if (!p) resultat = 'agent introuvable dans Effectif';
     else if (!CHAMPS_MVT[m.champ]) resultat = 'changement inconnu « ' + m.champ + ' »';
+    else if (m.champ === 'Trinôme' && !d.modeEffectif) resultat = 'colonne « Trinôme » absente de l\'effectif';
     else {
-      const ancien = m.champ === 'Garde' ? p.garde : m.champ === 'Grade' ? p.grade : m.champ === 'Permis' ? p.permis : m.champ === 'Fonction' ? p.fonction : (p.stagiaire ? 'Oui' : 'Non');
-      const valeur = m.champ === 'Stagiaire' ? /^(oui|x|vrai|true)$/i.test(m.valeur) : m.valeur;
+      const ancien = m.champ === 'Garde' ? p.garde : m.champ === 'Grade' ? p.grade : m.champ === 'Permis' ? p.permis : m.champ === 'Fonction' ? p.fonction :
+        m.champ === 'Trinôme' ? p.trinome : (p.stagiaire ? 'Oui' : 'Non');
+      const valeur = m.champ === 'Stagiaire' ? /^(oui|x|vrai|true)$/i.test(m.valeur) : m.champ === 'Trinôme' ? trinomeCode_(m.valeur) : m.valeur;
       ecrireChampEffectif(ss, d, p, m.champ, valeur);
-      if (m.champ === 'Garde') retirerDesTrinomes_(ss, d, p.nom, m.cle, m.valeur, 'Mouvement planifié');
+      if (m.champ === 'Garde' && d.modeEffectif) {
+        // nouvelle garde : hors trinôme (sauf trinôme prévu le même jour), plus de rôle ni « prévenu » dans l'ancienne garde
+        if (!dus.some(function (x) { return x.champ === 'Trinôme' && x.cle === m.cle && cleNom(x.agent) === cleNom(m.agent); })) ecrireChampEffectif(ss, d, p, COL_TRINOME, '');
+        if (d.rolesEffectif && p.role) ecrireChampEffectif(ss, d, p, COL_ROLE, '');
+        if (d.prevenusEffectif && p.prevenu) ecrireChampEffectif(ss, d, p, COL_PREVENU, false);
+      } else if (m.champ === 'Garde') retirerDesTrinomes_(ss, d, p.nom, m.cle, m.valeur, 'Mouvement planifié');
       if (m.champ === 'Permis' || m.champ === 'Fonction') {
         const nouv = {};
         Object.keys(p.comps).forEach(function (c) { nouv[c] = true; });
@@ -661,4 +676,181 @@ function importerAncienneGarde2() {
   }
   generer(ss, null);
   SpreadsheetApp.getUi().alert('Reprise de la garde 2', msg.join('\n'), SpreadsheetApp.getUi().ButtonSet.OK);
+}
+
+// ======================= EFFECTIF UNIQUE (migration) ==============
+//
+// Avant : chef, adjoint, stagiaire de garde, prévenus dans l'onglet Gardes ; trinômes dans l'onglet Trinômes.
+// Après : tout dans Effectif (colonnes Trinôme, Rôle, Prévenu des absences). L'onglet Trinômes devient
+// un historique calculé (masqué) ; l'onglet Gardes ne garde que la rotation d'AST1 et « garde active » (masqué).
+// Le passage ne change pas le planning : il est vérifié en mémoire avant d'écrire quoi que ce soit.
+
+/** Différences entre deux jeux de trinômes datés (composition en vigueur à chaque date de version). */
+function differencesTrinomes_(a, b) {
+  const diffs = [];
+  const resume = function (l) { return l.map(function (t) { return t.nom + ' (' + t.membres.map(nomCourt).join(', ') + ')'; }).join(' · '); };
+  GARDES_IDS.forEach(function (g) {
+    const dates = [];
+    [a, b].forEach(function (t) { (t[g] || []).forEach(function (v) { if (dates.indexOf(v.depuis) < 0) dates.push(v.depuis); }); });
+    dates.sort().forEach(function (x) {
+      const la = trinomesAu({ trinomes: a }, g, x), lb = trinomesAu({ trinomes: b }, g, x);
+      const f = function (l) { return JSON.stringify(l.map(function (t) { return [t.nom, t.membres.map(cleNom)]; })); };
+      if (f(la) !== f(lb)) diffs.push('Garde ' + g + ' au ' + x.split('-').reverse().join('/') + ' : ' + resume(la) + '  ≠  ' + resume(lb));
+    });
+  });
+  return diffs;
+}
+
+/**
+ * Calcule (sans rien écrire) les valeurs des nouvelles colonnes d'Effectif et les mouvements « Trinôme »
+ * nécessaires pour retrouver exactement les trinômes actuels. erreurs / diffs non vides = passage impossible.
+ */
+function preparerEffectifUnique_(d) {
+  const base = baseTrinomes_(d);
+  const erreurs = [], tri = {}, role = {}, prev = {};
+  const pers = function (n) { return d.personnes[cleNom(n)] || personneParNom(d, n); };
+  GARDES_IDS.forEach(function (g) {
+    trinomesAu(d, g, base).forEach(function (t, i) {
+      t.membres.forEach(function (n) {
+        const p = pers(n);
+        if (!p) erreurs.push(n + ' (trinômes de la garde ' + g + ') n\'est pas dans l\'effectif.');
+        else if (p.garde === g) tri[cleNom(p.nom)] = 'T' + (i + 1);
+      });
+    });
+    const G = d.gardes[g];
+    [[G.chef, ROLES[0]], [G.adjoint, ROLES[1]], [G.stagiaireDefaut, ROLES[2]]].forEach(function (x) {
+      if (!x[0]) return;
+      const p = pers(x[0]);
+      if (!p) erreurs.push(x[1] + ' de la garde ' + g + ' : « ' + x[0] + ' » n\'est pas dans l\'effectif.');
+      else if (p.garde !== g) erreurs.push(x[1] + ' de la garde ' + g + ' : ' + p.nom + ' est noté « ' + (p.garde || '—') + ' » dans Effectif › Garde.');
+      else if (role[cleNom(p.nom)]) erreurs.push(p.nom + ' a deux rôles dans la garde ' + g + '.');
+      else role[cleNom(p.nom)] = x[1];
+    });
+    G.prevenus.forEach(function (x) {
+      let p = /@/.test(x) ? null : pers(x);
+      if (/@/.test(x)) Object.keys(d.personnes).forEach(function (k) { if (d.personnes[k].mail === x.toLowerCase()) p = d.personnes[k]; });
+      if (!p) erreurs.push('Prévenus de la garde ' + g + ' : « ' + x + ' » ' + (/@/.test(x) ? 'n\'est l\'adresse de personne dans Effectif › Mail.' : 'n\'est pas dans l\'effectif.'));
+      else if (p.garde !== g) erreurs.push('Prévenus de la garde ' + g + ' : ' + p.nom + ' est dans la garde « ' + (p.garde || '—') + ' ».');
+      else prev[cleNom(p.nom)] = true;
+    });
+  });
+
+  // Simulation : nouvelles colonnes + mouvements, jusqu'à retrouver les trinômes actuels
+  const personnes = {};
+  Object.keys(d.personnes).forEach(function (k) { personnes[k] = Object.assign({}, d.personnes[k], { trinome: tri[k] || '', role: role[k] || '', prevenu: !!prev[k] }); });
+  const mvts = d.mouvements.slice(), ajouts = [], essayes = {};
+  const d2 = Object.assign({}, d, { personnes: personnes, mouvements: mvts, trinomesFeuille: d.trinomes, modeEffectif: true });
+  const ou = function (t, x) {
+    const m = {};
+    GARDES_IDS.forEach(function (g) { trinomesAu({ trinomes: t }, g, x).forEach(function (l, i) { l.membres.forEach(function (n) { m[cleNom(n)] = 'T' + (i + 1); }); }); });
+    return m;
+  };
+  let gen = genererTrinomes_(d2);
+  for (let tour = 0; tour < 60; tour++) {
+    const dates = [];
+    GARDES_IDS.forEach(function (g) { [d.trinomes, gen].forEach(function (t) { (t[g] || []).forEach(function (v) { if (v.depuis > base && dates.indexOf(v.depuis) < 0) dates.push(v.depuis); }); }); });
+    dates.sort();
+    let ajout = false;
+    for (let j = 0; j < dates.length && !ajout; j++) {
+      const x = dates[j], avant = ou(d.trinomes, x), apres = ou(gen, x);
+      Object.keys(avant).concat(Object.keys(apres)).forEach(function (k) {
+        if (avant[k] === apres[k] || !personnes[k] || essayes[k + x]) return;
+        essayes[k + x] = true;
+        const m = { cle: x, agent: personnes[k].nom, champ: 'Trinôme', valeur: avant[k] || 'Aucun', applique: false };
+        mvts.push(m); ajouts.push(m); ajout = true;
+      });
+    }
+    if (!ajout) break;
+    gen = genererTrinomes_(d2);
+  }
+  return { base: base, tri: tri, role: role, prev: prev, ajouts: ajouts, erreurs: erreurs, diffs: differencesTrinomes_(d.trinomes, gen), trinomes: gen };
+}
+
+/** Passage à l'effectif unique. Ne fait rien (et renvoie pourquoi) si le planning risquait de changer. */
+function migrerEffectifUnique_(ss) {
+  const d = lireDonnees(ss);
+  if (d.modeEffectif) return { deja: true, erreurs: [], diffs: [] };
+  const plan = preparerEffectifUnique_(d);
+  if (plan.erreurs.length || plan.diffs.length) return plan;
+
+  // 1. Effectif : trois colonnes à la fin
+  const cT = colonneEffectif_(ss, COL_TRINOME), cR = colonneEffectif_(ss, COL_ROLE), cP = colonneEffectif_(ss, COL_PREVENU);
+  const sh = feuille(ss, ONGLET.EFFECTIF);
+  const v = sh.getDataRange().getValues(), h = ligneEnteteEffectif_(v);
+  const cNom = v[h].map(function (x) { return String(x).trim(); }).indexOf('Nom');
+  const colT = [], colR = [], colP = [];
+  for (let i = h + 1; i < v.length; i++) {
+    const k = nettoyer(v[i][cNom]) ? cleNom(v[i][cNom]) : '';
+    colT.push([plan.tri[k] || '']); colR.push([plan.role[k] || '']); colP.push([!!plan.prev[k]]);
+  }
+  if (colT.length) {
+    sh.getRange(h + 2, cT, colT.length, 1).setValues(colT);
+    sh.getRange(h + 2, cR, colR.length, 1).setValues(colR);
+    sh.getRange(h + 2, cP, colP.length, 1).setValues(colP);
+  }
+  try { if (sh.getFilter()) sh.getFilter().remove(); sh.getRange(h + 1, 1, Math.max(sh.getLastRow() - h, 2), sh.getLastColumn()).createFilter(); } catch (e) { /* filtre : confort */ }
+
+  // 2. Mouvements « Trinôme » pour les compositions à venir qui ne découlent pas des changements de garde
+  let shM = ss.getSheetByName(ONGLET.MVT);
+  if (!shM) { initMouvements(ss); shM = ss.getSheetByName(ONGLET.MVT); }
+  if (plan.ajouts.length) {
+    const maintenant = new Date();
+    shM.getRange(shM.getLastRow() + 1, 1, plan.ajouts.length, ENTETE_MVT.length).setValues(plan.ajouts.map(function (m) {
+      return [dateMidi(m.cle), m.agent, 'Trinôme', m.valeur, 'Passage à l\'effectif unique', maintenant, ''];
+    }));
+  }
+  shM.getRange(2, 3, 500, 1).setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(Object.keys(CHAMPS_MVT), true).build());
+  shM.getRange(1, 1).setNote('Changements planifiés : à la date d\'effet (chaque nuit), la valeur est reportée dans Effectif, notée dans Historique, et la ligne est marquée « Appliqué le ». ' +
+    'Garde : 1 à 4, Hors garde, Parti… (l\'agent sort de son trinôme) · Trinôme : T1, T2, T3 ou Aucun · Stagiaire : Oui / Non.');
+
+  // 3. Onglet Gardes : plus de doublon (chef, adjoint, stagiaire, prévenus sont dans Effectif), puis masqué
+  const shG = feuille(ss, ONGLET.GARDES);
+  const nG = Math.max(shG.getLastRow() - 1, 1);
+  [[4, 'Chef de garde\n→ Effectif › Rôle'], [5, 'Adjoint\n→ Effectif › Rôle'], [6, 'Stagiaire par défaut\n→ Effectif › Rôle'], [12, 'Prévenus des absences\n→ Effectif']].forEach(function (x) {
+    shG.getRange(2, x[0], nG, 1).clearContent();
+    shG.getRange(1, x[0]).setValue(x[1]);
+  });
+  shG.getRange(1, 1).setNote('Chef, adjoint, stagiaire de garde, prévenus des absences et trinômes se règlent dans Effectif. ' +
+    'Ici restent : garde active, trinôme d\'AST1 du mardi / mercredi / jeudi (réglé dans l\'appli › Réglages), planning jusqu\'au, tableur de la garde.');
+  const shT = feuille(ss, ONGLET.TRI);
+  shT.getRange(1, 1).setNote('Historique calculé à partir d\'Effectif › Trinôme et des Mouvements : ne pas modifier ici. ' +
+    'Le nom affiché d\'un trinôme peut se changer dans l\'appli (Mon équipe › Trinômes).');
+  [shG, shT].forEach(function (x) { try { x.hideSheet(); } catch (e) { /* déjà masqué */ } });
+
+  // 4. Paramètres › Où régler quoi
+  const shP = feuille(ss, ONGLET.PARAM);
+  const p = shP.getDataRange().getValues();
+  const textes = {
+    'Gardes': 'onglet masqué : garde active, trinôme d\'AST1 du mardi / mercredi / jeudi (réglé dans l\'appli › Réglages)',
+    'Trinômes': 'onglet masqué : historique calculé automatiquement, ne pas modifier',
+    'Effectif': 'tous les agents : garde, trinôme (T1, T2, T3), rôle (chef de garde, adjoint, stagiaire de garde), prévenu des absences, mail, compétences',
+    'Mouvements': 'changements datés (changement de garde, de trinôme, départ, permis…) appliqués automatiquement',
+  };
+  p.forEach(function (r, i) { const k = String(r[0]).trim(); if (textes[k]) shP.getRange(i + 1, 2).setValue(textes[k]); });
+
+  journaliser(ss, 'Passage à l\'effectif unique', '', '', 'Trinôme, rôle et prévenus des absences déplacés dans Effectif' +
+    (plan.ajouts.length ? ' ; mouvements « Trinôme » ajoutés : ' + plan.ajouts.map(function (m) { return m.agent + ' ' + m.valeur + ' le ' + m.cle.split('-').reverse().join('/'); }).join(', ') : ''));
+  invaliderCache_();
+  return plan;
+}
+
+/** Menu : passage à l'effectif unique (une seule fois). */
+function passerEnEffectifUnique() {
+  const ss = SpreadsheetApp.getActive();
+  if (!estProprietaire(ss)) return;
+  const ui = SpreadsheetApp.getUi();
+  if (ui.alert('Tout regrouper dans Effectif',
+    'Ajoute à Effectif les colonnes Trinôme, Rôle et Prévenu des absences (remplies d\'après les onglets Gardes et Trinômes), ' +
+    'puis masque ces deux onglets. Le planning ne change pas : c\'est vérifié avant d\'écrire quoi que ce soit.\n\nContinuer ?', ui.ButtonSet.OK_CANCEL) !== ui.Button.OK) return;
+  const r = migrerEffectifUnique_(ss);
+  if (r.deja) { ui.alert('C\'est déjà fait : les trinômes se règlent dans Effectif › Trinôme.'); return; }
+  if (r.erreurs.length || r.diffs.length) {
+    ui.alert('Rien n\'a été modifié', (r.erreurs.length ? 'À corriger d\'abord :\n• ' + r.erreurs.join('\n• ') + '\n\n' : '') +
+      (r.diffs.length ? 'Le planning changerait :\n• ' + r.diffs.slice(0, 8).join('\n• ') : ''), ui.ButtonSet.OK);
+    return;
+  }
+  generer(ss, null);
+  ui.alert('C\'est fait ✔', 'Dans Effectif :\n• Trinôme : T1, T2 ou T3 dans sa garde (vide = hors trinôme, DISPO)\n• Rôle : Chef de garde, Adjoint ou Stagiaire de garde\n' +
+    '• Prévenu des absences : case cochée = reçoit un e-mail à chaque absence de sa garde\n\nLes onglets Gardes et Trinômes sont masqués (clic droit sur la barre des onglets pour les revoir).' +
+    (r.ajouts.length ? '\n\nChangements de trinôme datés ajoutés dans Mouvements : ' + r.ajouts.map(function (m) { return nomCourt(m.agent) + ' → ' + m.valeur + ' le ' + m.cle.split('-').reverse().join('/'); }).join(', ') + '.' : ''), ui.ButtonSet.OK);
 }

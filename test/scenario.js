@@ -39,6 +39,8 @@ test('initialiser crée les onglets', () => {
 // Adresse de l'appli
 const par = ss.getSheetByName('Paramètres');
 par.v.forEach(r => { if (r[0] === 'Adresse de l\'appli') r[1] = 'https://script.google.com/macros/s/TEST/exec'; });
+// adresse (fictive) d'un prévenu des absences de la garde 2
+G.ecrireEffectif_(ss, 'GIGANTE Eric', { Mail: 'eric.prevenu.test@gmail.com' });
 
 let d;
 test('lecture des données', () => {

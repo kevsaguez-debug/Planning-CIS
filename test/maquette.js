@@ -66,6 +66,9 @@ Object.assign(Feuille.prototype, {
   setTabColor(c) { this.tab = c; return this; },
   setConditionalFormatRules(r) { this.cf = r || []; return this; },
   hideColumns(c, n) { for (let i = 0; i < (n || 1); i++) this.cachees[c + i] = true; return this; },
+  hideSheet() { this.masquee = true; return this; },
+  showSheet() { this.masquee = false; return this; },
+  isSheetHidden() { return !!this.masquee; },
 });
 const LARGEUR_BORD = { SOLID: 1, SOLID_MEDIUM: 2, SOLID_THICK: 3, DOTTED: 1, DASHED: 1 };
 

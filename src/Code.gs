@@ -112,7 +112,7 @@ const ENTETE_GARDES = ['Garde', 'Active', 'Couleur', 'Chef de garde', 'Adjoint',
 const ENTETE_TRI = ['Garde', 'À partir du', 'Trinôme', 'Nom affiché', 'Membre 1 (chef d\'agrès)', 'Membre 2', 'Membre 3'];
 const ENTETE_INDISPO = ['Agent', 'Garde', 'Du', 'Au', 'Saisi par', 'Saisi le'];
 const ENTETE_MVT = ['Date d\'effet', 'Agent', 'Changement', 'Nouvelle valeur', 'Saisi par', 'Saisi le', 'Appliqué le'];
-const CHAMPS_MVT = { 'Garde': 1, 'Grade': 2, 'Permis': 4, 'Fonction': 5, 'Stagiaire': 6 };
+const CHAMPS_MVT = { 'Garde': 1, 'Grade': 2, 'Permis': 4, 'Fonction': 5, 'Stagiaire': 6, 'Trinôme': 7 };
 const ENTETE_HIST = ['Date', 'Par', 'Garde', 'Agent', 'Modification'];
 
 // ======================= MENU & DÉCLENCHEURS ======================
@@ -130,6 +130,7 @@ function onOpen() {
     .addSeparator()
     .addItem('☑️ Cocher les compétences d\'après Permis / Fonction', 'cocherDepuisCodes')
     .addItem('🔁 Appliquer les mouvements arrivés à échéance', 'appliquerMouvementsMenu')
+    .addItem('🧩 Tout régler dans Effectif (trinômes, rôles, prévenus)', 'passerEnEffectifUnique')
     .addItem('📄 Créer / mettre à jour les tableurs par garde', 'creerTableursGarde')
     .addItem('📱 Liens personnels de l\'appli', 'afficherLiens')
     .addItem('📱 Régénérer le lien d\'une personne', 'regenererLien')
@@ -261,6 +262,17 @@ function surModification(e) {
       programmerSynchro_();
       ss.toast('Noté : Google Agenda mis à jour d\'ici une minute.', '📅 Google Agenda', 6);
       return;
+    }
+    // Garde changée à la main (une case) : l'agent quitte le trinôme, le rôle et « prévenu » de son ancienne garde
+    const cG = (entT.indexOf('Garde') >= 0 ? entT.indexOf('Garde') : entT.indexOf('Équipe')) + 1;
+    if (cG && e.range.getColumn() === cG && e.range.getNumRows() === 1 && entT.indexOf(COL_TRINOME) >= 0 && e.oldValue !== undefined &&
+        (gardeDe(e.oldValue) || nettoyer(e.oldValue)) !== (gardeDe(e.value) || nettoyer(e.value))) {
+      const r = e.range.getRow();
+      [[COL_TRINOME, ''], [COL_ROLE, ''], [COL_PREVENU, false]].forEach(function (x) {
+        const c = entT.indexOf(x[0]) + 1;
+        if (c && sh.getRange(r, c).getValue() !== x[1]) sh.getRange(r, c).setValue(x[1]);
+      });
+      ss.toast('Changement de garde : l\'agent est maintenant hors trinôme (colonne Trinôme vidée). Rôle et « prévenu » aussi remis à zéro.', '🚒 Planning', 8);
     }
   }
   // Paramètres, Gardes, Trinômes, Effectif, Calendrier modifiés à la main : tout est recalculé.
@@ -460,6 +472,7 @@ function caseRecalcul_(ss, tz) {
 function genererSansVerrou(ss, moisCibles) {
   if (!moisCibles) PropertiesService.getScriptProperties().setProperty('DERNIER_RECALCUL', String(Date.now()));
   const d = lireDonnees(ss);
+  try { ecrireFeuilleTrinomes_(ss, d); } catch (e) { console.error('Historique des trinômes : ' + e); }
   const planning = construirePlanning(d);
   appliquerRemplacements(planning, d);
   evaluerCouverture(planning, d);
@@ -737,6 +750,10 @@ function lireDonnees(ss, depuisCache) {
   ent.forEach(function (n, j) { if (n) d.colEffectif[n] = j + 1; });
   const cNom = col('Nom'), cGarde = col('Garde') >= 0 ? col('Garde') : col('Équipe');
   const cPermis = col('Permis'), cFonc = col('Fonction'), cStag = col('Stagiaire'), cGrade = col('Grade'), cRem = col('Remarque'), cMail = col('Mail'), cAgenda = col(COL_AGENDA);
+  const cTri = col(COL_TRINOME), cRole = col(COL_ROLE), cPrev = col(COL_PREVENU);
+  d.modeEffectif = cTri >= 0;        // trinômes calculés depuis Effectif (+ Mouvements)
+  d.rolesEffectif = cRole >= 0;      // chef / adjoint / stagiaire de garde dans Effectif
+  d.prevenusEffectif = cPrev >= 0;   // prévenus des absences dans Effectif
   d.personnes = {};
   for (let i = h + 1; i < e.length; i++) {
     const nom = nettoyer(e[i][cNom]);
@@ -754,8 +771,25 @@ function lireDonnees(ss, depuisCache) {
       stagiaire: cStag >= 0 && e[i][cStag] === true,
       mail: cMail >= 0 ? String(e[i][cMail] || '').trim().toLowerCase() : '',
       agenda: cAgenda >= 0 && e[i][cAgenda] === true,
+      trinome: cTri >= 0 ? trinomeCode_(e[i][cTri]) : '', role: cRole >= 0 ? roleCode_(e[i][cRole]) : '', prevenu: cPrev >= 0 && e[i][cPrev] === true,
       disponible: !/^(parti|en disponibilit)/i.test(garde),
     };
+  }
+
+  // Chef, adjoint, stagiaire de garde et prévenus : colonnes de l'effectif (sinon onglet Gardes)
+  const parLigne = Object.keys(d.personnes).map(function (k) { return d.personnes[k]; }).sort(function (a, b) { return a.ligne - b.ligne; });
+  if (d.rolesEffectif) {
+    GARDES_IDS.forEach(function (id) { d.gardes[id].chef = ''; d.gardes[id].adjoint = ''; d.gardes[id].stagiaireDefaut = ''; });
+    parLigne.forEach(function (p) {
+      if (!/^[1-4]$/.test(p.garde) || !p.role) return;
+      const G = d.gardes[p.garde], champ = p.role === ROLES[0] ? 'chef' : p.role === ROLES[1] ? 'adjoint' : 'stagiaireDefaut';
+      if (!G[champ]) G[champ] = p.nom;
+    });
+  }
+  if (d.prevenusEffectif) {
+    GARDES_IDS.forEach(function (id) {
+      d.gardes[id].prevenus = parLigne.filter(function (p) { return p.prevenu && p.garde === id; }).map(function (p) { return p.nom; });
+    });
   }
 
   // Adresses : une seule source, Effectif › Mail
@@ -820,7 +854,104 @@ function lireDonnees(ss, depuisCache) {
         valeur: nettoyer(m[i][3]), par: nettoyer(m[i][4]), applique: !!m[i][6] });
     }
   }
+  if (d.modeEffectif) { d.trinomesFeuille = d.trinomes; d.trinomes = genererTrinomes_(d); }
   return d;
+}
+
+// ----------------------- Trinômes calculés depuis l'effectif ------
+//
+// Effectif › Trinôme (T1, T2, T3 ; vide = hors trinôme, donc DISPO) donne la composition d'aujourd'hui.
+// Les changements datés (Mouvements « Garde » ou « Trinôme ») donnent les compositions à venir.
+// Les compositions passées restent dans l'onglet Trinômes (masqué), qui sert d'historique :
+// on ne recalcule jamais le passé.
+
+/** Versions datées des trinômes de chaque garde. */
+/** Date à partir de laquelle les trinômes sont calculés : aujourd'hui, ou le 1er janvier de l'année du planning s'il est à venir. */
+function baseTrinomes_(d) {
+  const auj = Utilities.formatDate(new Date(), d.tz, 'yyyy-MM-dd');
+  const debutAnnee = (d.annee || Number(auj.slice(0, 4))) + '-01-01';
+  return auj > debutAnnee ? auj : debutAnnee;
+}
+
+function genererTrinomes_(d) {
+  const base = baseTrinomes_(d);
+  const feuilleT = d.trinomesFeuille || {};
+  const etat = {};
+  Object.keys(d.personnes).forEach(function (k) { const p = d.personnes[k]; etat[k] = { garde: p.garde, trinome: p.trinome, p: p }; });
+  const mvts = (d.mouvements || []).filter(function (m) {
+    return !m.applique && m.cle && (m.champ === 'Garde' || m.champ === 'Trinôme') && etat[cleNom(m.agent)];
+  }).sort(function (a, b) { return a.cle < b.cle ? -1 : a.cle > b.cle ? 1 : (a.champ === 'Garde' ? 0 : 1) - (b.champ === 'Garde' ? 0 : 1); });
+  const appliquer = function (m) {
+    const e = etat[cleNom(m.agent)];
+    if (m.champ === 'Garde') {
+      e.garde = gardeDe(m.valeur) || nettoyer(m.valeur);
+      // changement de garde sans trinôme précisé le même jour : hors trinôme dans sa nouvelle garde
+      if (!mvts.some(function (x) { return x.champ === 'Trinôme' && x.cle === m.cle && cleNom(x.agent) === cleNom(m.agent); })) e.trinome = '';
+    } else e.trinome = trinomeCode_(m.valeur);
+  };
+  const rang = function (p) {
+    const c = p.comps || {};
+    return (c['CA FPTSR'] ? 0 : c['CA VSAV'] || c['CA EPC'] ? 1 : c['Chef d\'équipe'] ? 2 : 3) * 1000 + (p.ligne || 0);
+  };
+  const versionFeuille = function (g, x) { let v = null; (feuilleT[g] || []).forEach(function (y) { if (y.depuis <= x) v = y; }); return v; };
+  const compo = function (g, x, precedente) {
+    const ref = versionFeuille(g, x) || precedente;
+    return [0, 1, 2].map(function (i) {
+      const id = 'T' + (i + 1);
+      const membres = Object.keys(etat).filter(function (k) { return etat[k].garde === g && etat[k].trinome === id; }).map(function (k) { return etat[k].p; });
+      const avant = ref && ref.liste[i] ? ref.liste[i] : null;
+      const ordreAvant = avant ? avant.membres.map(cleNom) : [];
+      const garde1 = avant && avant.membres.length && membres.some(function (p) { return cleNom(p.nom) === ordreAvant[0]; });
+      membres.sort(function (a, b) {
+        const ia = ordreAvant.indexOf(cleNom(a.nom)), ib = ordreAvant.indexOf(cleNom(b.nom));
+        if (garde1 && (ia >= 0 || ib >= 0)) return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || rang(a) - rang(b);
+        return rang(a) - rang(b);
+      });
+      const noms = membres.map(function (p) { return p.nom; });
+      const nom = avant && avant.nom && (avant.membres.length ? noms.length && cleNom(avant.membres[0]) === cleNom(noms[0]) : !noms.length) ? avant.nom
+        : noms.length ? 'Trinôme ' + (noms[0].split(' ').filter(function (w) { return w !== w.toUpperCase(); }).join(' ') || nomCourt(noms[0])) : id;
+      return { id: id, nom: nom, membres: noms };
+    });
+  };
+  const meme = function (a, b) { return JSON.stringify(a.map(function (t) { return [t.nom, t.membres]; })) === JSON.stringify(b.map(function (t) { return [t.nom, t.membres]; })); };
+  const out = {};
+  GARDES_IDS.forEach(function (g) { out[g] = (feuilleT[g] || []).filter(function (v) { return v.depuis < base; }); });
+  mvts.filter(function (m) { return m.cle <= base; }).forEach(appliquer);
+  const dates = [base];
+  mvts.forEach(function (m) { if (m.cle > base && dates.indexOf(m.cle) < 0) dates.push(m.cle); });
+  // versions à venir de l'onglet (nom affiché ou ordre choisi dans l'appli à partir d'une date)
+  GARDES_IDS.forEach(function (g) { (feuilleT[g] || []).forEach(function (v) { if (v.depuis > base && dates.indexOf(v.depuis) < 0) dates.push(v.depuis); }); });
+  dates.sort();
+  dates.forEach(function (x) {
+    if (x > base) mvts.filter(function (m) { return m.cle === x; }).forEach(appliquer);
+    GARDES_IDS.forEach(function (g) {
+      const vs = out[g], prec = vs[vs.length - 1] || null;
+      const liste = compo(g, x, prec);
+      const vide = liste.every(function (t) { return !t.membres.length; });
+      if (prec ? !meme(prec.liste, liste) : !vide) vs.push({ depuis: x, liste: liste });
+    });
+  });
+  GARDES_IDS.forEach(function (g) { if (!out[g].length) delete out[g]; });
+  return out;
+}
+
+/** Recopie les trinômes calculés dans l'onglet Trinômes (historique), s'ils ont changé. */
+function ecrireFeuilleTrinomes_(ss, d) {
+  if (!d.modeEffectif) return false;
+  const lignes = [];
+  GARDES_IDS.forEach(function (g) {
+    (d.trinomes[g] || []).forEach(function (v) {
+      v.liste.forEach(function (t, i) { lignes.push([g, dateMidi(v.depuis), 'T' + (i + 1), t.nom, t.membres[0] || '', t.membres[1] || '', t.membres[2] || '']); });
+    });
+  });
+  const sh = feuille(ss, ONGLET.TRI);
+  const cle = function (r) { return [gardeDe(r[0]), cleDate(r[1], d.tz), r[2], nettoyer(r[3]), nettoyer(r[4]), nettoyer(r[5]), nettoyer(r[6])].join('|'); };
+  const avant = sh.getLastRow() > 1 ? sh.getRange(2, 1, sh.getLastRow() - 1, ENTETE_TRI.length).getValues().filter(function (r) { return r[0] !== ''; }) : [];
+  if (avant.map(cle).join('\n') === lignes.map(cle).join('\n')) return false;
+  if (sh.getLastRow() > 1) sh.getRange(2, 1, sh.getLastRow() - 1, ENTETE_TRI.length).clearContent();
+  if (lignes.length) sh.getRange(2, 1, lignes.length, ENTETE_TRI.length).setValues(lignes);
+  invaliderCache_();
+  return true;
 }
 
 /** L'agent est-il déclaré indisponible ce jour-là ? */
@@ -1682,6 +1813,11 @@ function feuille(ss, nom) {
 function nettoyer(x) { return String(x === null || x === undefined ? '' : x).replace(/\s+/g, ' ').trim(); }
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i;
 const COL_AGENDA = 'Agenda Google';
+// Effectif unique : trinôme, rôle dans la garde et « prévenu des absences » se règlent dans Effectif
+const COL_TRINOME = 'Trinôme', COL_ROLE = 'Rôle', COL_PREVENU = 'Prévenu des absences';
+const ROLES = ['Chef de garde', 'Adjoint', 'Stagiaire de garde'];
+function trinomeCode_(x) { const m = String(x === undefined || x === null ? '' : x).trim().toUpperCase().match(/^T?\s*([123])$/); return m ? 'T' + m[1] : ''; }
+function roleCode_(x) { const t = String(x || '').trim(); return /^chef/i.test(t) ? ROLES[0] : /^adj/i.test(t) ? ROLES[1] : /^stag/i.test(t) ? ROLES[2] : ''; }
 
 /** Personne de l'effectif d'après son nom complet (ou le début du nom s'il n'y a qu'une personne qui correspond). */
 function personneParNom(d, x) {
