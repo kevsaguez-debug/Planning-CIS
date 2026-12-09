@@ -261,6 +261,8 @@
         'mises à jour en quelques minutes. Rien d\'autre à faire.</div>' +
         '<input type="email" id="gmail" placeholder="prenom.nom@gmail.com" autocomplete="email" inputmode="email">' +
         '<button class="btn btn-rouge" onclick="activerGoogle()">Recevoir mes gardes dans Google Agenda</button>' +
+        '<div class="carte" style="font-size:14px;line-height:1.45;border-left:5px solid #e0a100">⚠️ Ça ne marche qu\'avec un <b>compte Google</b> (Gmail, ou une autre adresse avec laquelle tu as créé un compte Google). ' +
+        'Avec une simple adresse Orange, Outlook, SDIS… tu ne recevras rien : utilise plutôt le <b>lien d\'abonnement</b> plus bas.</div>' +
         '<div class="det" style="font-size:13px">Ton adresse ne sert qu\'à ça. Elle n\'apparaît dans aucun tableur.</div>';
     }
     h += '<div class="etiquette" style="margin-top:18px">Sans compte Google · iPhone</div>' +
@@ -270,8 +272,9 @@
       '<div class="det" style="font-size:13px;margin-top:8px">Conseil : Réglages → Calendrier → Comptes → Récupérer les données → toutes les 15 min.</div></div>' +
       '<a class="lien" href="' + esc(webcal) + '">Avec Safari : s\'abonner en un clic</a>' +
       '<div class="etiquette">Autre agenda (abonnement par lien)</div>' +
-      '<div class="carte det" style="font-size:14px;line-height:1.45">Sur un ordinateur : Google Agenda → « Autres agendas » + → « À partir de l\'URL » → colle le lien. ' +
-      'Google met à jour ces agendas toutes les 8 à 24 h : pour l\'immédiat, l\'appli fait foi.</div>' +
+      '<div class="carte det" style="font-size:14px;line-height:1.45"><b>Outlook</b> (outlook.com ou appli) : Ajouter un calendrier → « S\'abonner à partir du web » → colle le lien.<br>' +
+      '<b>Google Agenda</b>, sur un ordinateur : « Autres agendas » + → « À partir de l\'URL » → colle le lien.<br>' +
+      'Ces agendas se mettent à jour toutes les quelques heures (jusqu\'à 24 h chez Google) : pour l\'immédiat, l\'appli fait foi.</div>' +
       '<input type="text" id="lienAgenda" readonly value="' + esc(url) + '" style="font-size:13px">' +
       '<div class="carte det" style="font-size:13px">Ce lien est personnel : ne le partage pas.</div></div>';
     app.innerHTML = h;
@@ -279,6 +282,7 @@
   function activerGoogle() {
     var v = (document.getElementById('gmail').value || '').trim();
     if (!/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(v)) { alert('Adresse e-mail invalide.'); return; }
+    if (!/@(gmail|googlemail)\.com$/i.test(v) && !confirm('Ce n\'est pas une adresse Gmail.\n\nÇa ne marche que si tu as créé un compte Google avec cette adresse. Sinon tu ne recevras rien : utilise plutôt le lien d\'abonnement plus bas.\n\nContinuer avec cette adresse ?')) return;
     charge('Enregistrement…');
     api('apiActiverAgendaGoogle', [v], function (r) {
       S.accueil.agendaGoogle = r.email;
