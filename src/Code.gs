@@ -92,7 +92,7 @@ const COULEUR = {
   titre: '#a51d1d', texte: '#202124', texteDoux: '#5f6368',
   enteteWeekend: '#e9e3f5', enteteSemaine: '#e3eefb', enteteFerie: '#fbe2e2',
   labelPoste: '#f6c445', cellPoste: '#fff6d6', sansObjet: '#f4f4f4',
-  labelAst1: '#1a56b8', labelAst2: '#3b78d8', labelAst3: '#6b8fd6', labelStagiaire: '#2e8b45', cellStagiaire: '#e3f4e6', labelIsp: '#b0306f', cellIsp: '#fbe4ef',
+  labelAst1: '#1a56b8', labelAst2: '#3b78d8', labelAst3: '#6b8fd6', labelStagiaire: '#2e8b45', cellStagiaire: '#e3f4e6', labelIsp: '#b0306f', cellIsp: '#fbe4ef', labelDispo: '#1e9e3e', cellDispo: '#e4f6e8',
   cellAst1: '#dce8fb', cellAst2: '#e9f1fd', cellAst3: '#f1f4fb',
   remplace: '#fbd0a6', echange: '#e4dcf5', partiel: '#fde6cf', nonRemplace: '#d93025', renfort: '#d4f0dc',
   ok: '#dff3e2', okTexte: '#137333', moyen: '#fff4d1', moyenTexte: '#8a6100', ko: '#fce1df', koTexte: '#a50e0e',
@@ -1097,6 +1097,43 @@ function appliquerRemplacements(planning, d) {
     }
     if (!r.statut.length) r.statut.push('✅ OK, compétences équivalentes');
   });
+  calculerDispos_(planning, d);
+}
+
+/** Garde d'un agent à une date, en tenant compte des changements de garde planifiés (onglet Mouvements). */
+function gardeAu_(d, p, cle) {
+  let g = p.garde;
+  (d.mouvements || []).filter(function (m) { return !m.applique && m.champ === 'Garde' && m.cle && m.cle <= cle && cleNom(m.agent) === cleNom(p.nom); })
+    .sort(function (a, b) { return a.cle < b.cle ? -1 : 1; }).forEach(function (m) { g = gardeDe(m.valeur) || m.valeur; });
+  return g;
+}
+
+/**
+ * Ligne DISPO : les agents de la garde qui ne sont ni de garde ni d'astreinte sur le créneau
+ * (le 10e quand les trinômes sont complets, ou quelqu'un hors trinôme). Information seulement :
+ * ne compte pas dans l'armement des engins. Ni stagiaires, ni ISP (ils ont leur ligne), ni renforts,
+ * ni agents indisponibles, ni agents déjà de service ce jour-là (remplacement, renfort…).
+ */
+function calculerDispos_(planning, d) {
+  const presents = {}; // cle → noms de service ce jour-là (toutes gardes)
+  planning.creneaux.forEach(function (c) {
+    const l = presents[c.cle] = presents[c.cle] || {};
+    c.positions.forEach(function (p) {
+      if (p.titulaire) l[cleNom(p.titulaire)] = true;
+      p.segments.forEach(function (x) { if (x.nom) l[cleNom(x.nom)] = true; });
+    });
+    c.renforts.forEach(function (x) { l[cleNom(x.nom)] = true; });
+    (c.isp || []).forEach(function (x) { l[cleNom(x.nom)] = true; });
+    (c.propositions || []).forEach(function (x) { l[cleNom(x.nom)] = true; });
+  });
+  const candidats = Object.keys(d.personnes).map(function (k) { return d.personnes[k]; })
+    .filter(function (p) { return p.disponible && !p.stagiaire && !estIsp_(p); });
+  planning.creneaux.forEach(function (c) {
+    const pris = presents[c.cle] || {};
+    c.dispo = candidats.filter(function (p) {
+      return !pris[cleNom(p.nom)] && gardeAu_(d, p, c.cle) === c.garde && !indisponible_(d, p.nom, c.cle);
+    }).map(function (p) { return p.nom; }).sort();
+  });
 }
 
 /** Rôles d'un créneau (sans le stagiaire), dans l'ordre où l'on comble une place libre. */
@@ -1267,10 +1304,10 @@ function enginsDe_(c) {
 
 const L = { // lignes de l'onglet mensuel (les lignes « sep » sont des espaces)
   titre: 1, garde: 2, date: 3, creneau: 4, poste: 5, ast1: 9, ast2: 13, ast3: 17,
-  stagiaire: 21, isp: 23, engins: 25, alertes: 26, total: 26,
-  seps: [8, 12, 16, 20, 22, 24],
+  stagiaire: 21, isp: 23, dispo: 25, engins: 27, alertes: 28, total: 28,
+  seps: [8, 12, 16, 20, 22, 24, 26],
 };
-const BLOCS = [['poste', 3], ['ast1', 3], ['ast2', 3], ['ast3', 3], ['stagiaire', 1], ['isp', 1]];
+const BLOCS = [['poste', 3], ['ast1', 3], ['ast2', 3], ['ast3', 3], ['stagiaire', 1], ['isp', 1], ['dispo', 1]];
 const H_LIGNE = 24;
 const LARG_COL = 168;
 
@@ -1300,6 +1337,7 @@ function dessinerMois(ss, planning, d, mois) {
   bloc(L.ast3, 'ASTREINTE 3', COULEUR.labelAst3, '#ffffff');
   lab(L.stagiaire, 'STAGIAIRE', COULEUR.labelStagiaire, '#ffffff');
   lab(L.isp, 'ISP', COULEUR.labelIsp, '#ffffff');
+  lab(L.dispo, 'DISPO', COULEUR.labelDispo, '#ffffff');
   lab(L.engins, 'Engins', '#ffffff');
   lab(L.alertes, 'Alertes', '#ffffff');
 
@@ -1323,6 +1361,12 @@ function dessinerMois(ss, planning, d, mois) {
     if (c.poste !== null) for (let k = 0; k < 3; k++) B[L.ast3 - 1 + k][col] = COULEUR.sansObjet;
     B[L.stagiaire - 1][col] = COULEUR.cellStagiaire;
     B[L.isp - 1][col] = COULEUR.cellIsp;
+    B[L.dispo - 1][col] = COULEUR.cellDispo;
+    if (c.dispo && c.dispo.length) {
+      V[L.dispo - 1][col] = c.dispo.map(nomCourt).join('\n');
+      N[L.dispo - 1][col] = 'Agents de la garde ni de garde ni d\'astreinte sur ce créneau (hors trinômes) : disponibles en plus. Ne comptent pas dans l\'armement des engins.';
+      lignes[L.dispo - 1][0] = Math.max(lignes[L.dispo - 1][0], c.dispo.length);
+    }
     if (c.isp.length) {
       V[L.isp - 1][col] = c.isp.map(function (x) { return nomCourt(x.nom) + ((x.d > c.debut || x.f < c.fin) ? ' ' + hh(x.d) + '-' + hh(x.f) : ''); }).join('\n');
       N[L.isp - 1][col] = 'Infirmier(s) disponible(s) sur cette garde (saisi dans l\'appli ou dans Remplacements : Absent = « ' + ISP_DISPO + ' »). Ne compte pas dans l\'armement des engins.';

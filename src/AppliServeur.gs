@@ -12,7 +12,7 @@
  */
 
 const PROP_JETONS = 'JETONS';
-const LIB_ROLE = { POSTE: 'POSTÉ', AST1: 'AST 1', AST2: 'AST 2', AST3: 'AST 3', STAG: 'STAGIAIRE', ISP: 'ISP' };
+const LIB_ROLE = { POSTE: 'POSTÉ', AST1: 'AST 1', AST2: 'AST 2', AST3: 'AST 3', STAG: 'STAGIAIRE', ISP: 'ISP', DISPO: 'DISPO' };
 const HORIZON_JOURS = 120;
 
 // ======================= Pages & liens ============================
@@ -186,6 +186,7 @@ function rolesDe_(c, nom) {
   });
   c.renforts.forEach(function (x) { if (cleNom(x.nom) === cleNom(nom)) out.push({ role: 'STAG', d: x.d, f: x.f }); });
   (c.isp || []).forEach(function (x) { if (cleNom(x.nom) === cleNom(nom)) out.push({ role: 'ISP', d: x.d, f: x.f }); });
+  (c.dispo || []).forEach(function (n) { if (cleNom(n) === cleNom(nom)) out.push({ role: 'DISPO', d: c.debut, f: c.fin }); });
   return out;
 }
 
@@ -209,7 +210,7 @@ function gardesDeclarables_(ctx, filtreNom, gardeFiltre, sansIsp) {
     if (c.cle < ctx.aujourdhui || c.cle > fin) return;
     if (gardeFiltre && c.garde !== gardeFiltre) return;
     const nature = c.type === 'NUIT' ? 'Nuit' : 'Jour';
-    const roles = filtreNom ? rolesDe_(c, filtreNom).filter(function (r) { return !sansIsp || r.role !== 'ISP'; }) : [];
+    const roles = filtreNom ? rolesDe_(c, filtreNom).filter(function (r) { return !sansIsp || (r.role !== 'ISP' && r.role !== 'DISPO'); }) : [];
     if (filtreNom && !roles.length) return;
     const id = c.garde + '|' + c.cle + '|' + nature;
     if (!groupes[id]) { groupes[id] = { id: id, garde: c.garde, cle: c.cle, nature: nature, creneaux: [], roles: [], debut: c.debut, fin: c.fin, ferie: c.ferie, weekend: c.weekend }; ordre.push(id); }
@@ -312,6 +313,7 @@ function detailCreneau_(c) {
   blocs.push({ code: 'ISP', titre: 'ISP', sous: '', lignes: (c.isp || []).map(function (x) {
     return { texte: x.nom, etat: 'normal', detail: (x.d > c.debut || x.f < c.fin) ? hh(x.d) + ' – ' + hh(x.f) : '' };
   }) });
+  if ((c.dispo || []).length) blocs.push({ code: 'DISPO', titre: 'DISPO', sous: 'en plus', lignes: c.dispo.map(function (n) { return { texte: n, etat: 'normal', detail: '' }; }) });
   return { type: c.type, onglet: LIB_TYPE[c.type] + ' · ' + hh(c.debut) + ' – ' + hh(c.fin), blocs: blocs, engins: enginsDe_(c) };
 }
 
@@ -384,7 +386,7 @@ function apiGardesADeclarer(jeton, pourAutrui, garde) {
     exigerGestion_(ctx, garde);
     return gardesDeclarables_(ctx, null, garde);
   }
-  return gardesDeclarables_(ctx, ctx.nom, null, true); // l'ISP ne « déclare » pas : il retire sa disponibilité
+  return gardesDeclarables_(ctx, ctx.nom, null, true); // ISP et dispo ne « déclarent » pas d'absence
 }
 
 function apiPersonnesDeGarde(jeton, id) {
@@ -411,15 +413,20 @@ function apiCandidats(jeton, id, absent) {
   const pa = ctx.d.personnes[cleNom(absent)];
   const estStagiaire = !!(pa && pa.stagiaire);
   const egaux = [], autres = [];
+  const enDispo = {}; // agents de la garde en dispo sur ce créneau : proposés en premier
+  g.creneaux.forEach(function (c) { (c.dispo || []).forEach(function (n) { enDispo[cleNom(n)] = true; }); });
   Object.keys(ctx.d.personnes).sort().forEach(function (k) {
     const p = ctx.d.personnes[k];
     if (pris[k] || k === cleNom(absent) || !p.disponible || indisponible_(ctx.d, p.nom, g.cle)) return;
     if (estStagiaire !== !!p.stagiaire || estIsp_(p)) return; // un ISP ne remplace pas un sapeur-pompier
     if (estStagiaire) { egaux.push({ nom: p.nom, info: personneInfo_(ctx.d, p.nom) }); return; }
     const manque = pa ? competencesManquantes(pa, p) : [];
-    if (!manque.length && p.renseigne) egaux.push({ nom: p.nom, info: personneInfo_(ctx.d, p.nom) });
-    else autres.push({ nom: p.nom, info: p.renseigne ? libGarde(p.garde) + ' · sans ' + manque.join(', ') : 'Compétences non renseignées' });
+    const dispo = enDispo[k] ? '🟢 en dispo sur cette garde · ' : '';
+    if (!manque.length && p.renseigne) egaux.push({ nom: p.nom, info: dispo + personneInfo_(ctx.d, p.nom), dispo: !!dispo });
+    else autres.push({ nom: p.nom, info: dispo + (p.renseigne ? libGarde(p.garde) + ' · sans ' + manque.join(', ') : 'Compétences non renseignées'), dispo: !!dispo });
   });
+  const dispoDabord = function (a, b) { return (b.dispo ? 1 : 0) - (a.dispo ? 1 : 0); }; // tri stable : ordre alphabétique conservé
+  egaux.sort(dispoDabord); autres.sort(dispoDabord);
   const echanges = [];
   if (!estStagiaire) {
     const monRole = {};
@@ -1322,15 +1329,15 @@ function agendaIcs_(jeton) {
   try { ctx = contexte_(jeton); } catch (err) {
     return calendrierIcs_('Mes gardes · lien invalide', []);
   }
-  const LIB = { POSTE: 'Garde postée', AST1: 'AST 1', AST2: 'AST 2', AST3: 'AST 3', STAG: 'Stagiaire', ISP: 'ISP' };
-  const ENG = { POSTE: ' (en caserne)', AST1: '', AST2: '', AST3: '', STAG: '', ISP: '' };
+  const LIB = { POSTE: 'Garde postée', AST1: 'AST 1', AST2: 'AST 2', AST3: 'AST 3', STAG: 'Stagiaire', ISP: 'ISP', DISPO: 'Dispo' };
+  const ENG = { POSTE: ' (en caserne)', AST1: '', AST2: '', AST3: '', STAG: '', ISP: '', DISPO: ' (en plus, hors trinôme)' };
   const depuis = ajouterJours(ctx.aujourdhui, -31);
   const evs = [];
   ctx.planning.creneaux.forEach(function (c) {
     if (c.cle < depuis) return;
     rolesDe_(c, ctx.nom).forEach(function (r, j) {
       const autre = ctx.maGarde && c.garde !== ctx.maGarde ? ' · G' + c.garde : '';
-      const titre = (r.role === 'POSTE' ? '🟡 ' : r.role === 'ISP' ? '🩺 ' : '🚒 ') + LIB[r.role] + ' · ' + LIB_TYPE[c.type] + (c.ferie ? ' · ' + c.ferie : '') + autre;
+      const titre = (r.role === 'POSTE' ? '🟡 ' : r.role === 'ISP' ? '🩺 ' : r.role === 'DISPO' ? '🟢 ' : '🚒 ') + LIB[r.role] + ' · ' + LIB_TYPE[c.type] + (c.ferie ? ' · ' + c.ferie : '') + autre;
       const avec = [];
       c.positions.forEach(function (p) {
         if (p.role !== r.role) return;
@@ -1339,7 +1346,7 @@ function agendaIcs_(jeton) {
       const desc = 'Garde ' + c.garde + ' · ' + hh(r.d) + ' – ' + hh(r.f) + '\nTu es en ' + LIB[r.role] + ENG[r.role] +
         (avec.length ? '\nAvec : ' + avec.join(', ') : '') + '\nEngins : ' + enginsDe_(c).texte +
         (r.role === 'ISP' ? '\n\nPlus disponible ? Retire-toi dans l\'appli (🩺 Disponibilités ISP).' : '\n\nUne absence ? Déclare-la dans l\'appli.');
-      evs.push(evenementIcs_('g' + c.garde + '-' + c.cle + '-' + c.type + '-' + r.role + '-' + j, c.cle, r.d, r.f, titre, desc));
+      evs.push(evenementIcs_('g' + c.garde + '-' + c.cle + '-' + c.type + '-' + r.role + '-' + j, c.cle, r.d, r.f, titre, desc, r.role === 'DISPO'));
     });
   });
   return calendrierIcs_('Mes gardes · ' + ctx.d.centre, evs);
@@ -1358,7 +1365,7 @@ function calendrierIcs_(nom, evs) {
   return l.map(plierIcs_).join('\r\n') + '\r\n';
 }
 
-function evenementIcs_(uid, cle, debut, fin, titre, desc) {
+function evenementIcs_(uid, cle, debut, fin, titre, desc, sansAlarme) {
   const dt = function (h) {
     const k = ajouterJours(cle, Math.floor(h / 24)), x = h % 24;
     return k.replace(/-/g, '') + 'T' + pad2(Math.floor(x)) + pad2(Math.round((x % 1) * 60)) + '00';
@@ -1368,8 +1375,8 @@ function evenementIcs_(uid, cle, debut, fin, titre, desc) {
     'DTSTAMP:' + Utilities.formatDate(new Date(), 'UTC', "yyyyMMdd'T'HHmmss'Z'"),
     'DTSTART;TZID=Europe/Paris:' + dt(debut), 'DTEND;TZID=Europe/Paris:' + dt(fin),
     'SUMMARY:' + esc(titre), 'LOCATION:' + esc('CIS Pont-de-Veyle'), 'DESCRIPTION:' + esc(desc),
-    'BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:' + esc(titre), 'TRIGGER:-PT1H', 'END:VALARM',
-    'END:VEVENT'];
+  ].concat(sansAlarme ? [] : ['BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:' + esc(titre), 'TRIGGER:-PT1H', 'END:VALARM'])
+    .concat(['END:VEVENT']);
 }
 
 /** Lignes iCal de 75 octets maximum (RFC 5545). */

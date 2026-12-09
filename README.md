@@ -41,6 +41,14 @@ L'infirmier (grade ISP dans Effectif) se met disponible sur les gardes de sa gar
 Dans le tableur : onglet Remplacements, Absent = « 🩺 ISP disponible », Remplacé par = l'infirmier.
 Un ISP n'est pas proposé comme remplaçant d'un sapeur-pompier.
 
+## Ligne DISPO
+
+Calculée toute seule : les agents de la garde (Effectif) qui ne sont ni de garde ni d'astreinte sur le créneau
+(ex. le 10e quand les 3 trinômes sont complets, ou quelqu'un sorti des trinômes). Ni stagiaires, ni ISP, ni renforts,
+ni indisponibles, ni agents déjà de service ce jour-là. Changements de garde planifiés (Mouvements) pris en compte à leur date.
+Information seulement : ne compte pas dans l'armement des engins. Dans l'appli, un agent en dispo est proposé en premier
+pour remplacer un absent de sa garde.
+
 ## Qui voit quoi
 
 - **Tableur principal** : super admin(s) uniquement (toutes les gardes).

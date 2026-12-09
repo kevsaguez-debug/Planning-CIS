@@ -32,7 +32,7 @@
   .garde .quoi span:last-child { font-size:14px; color:var(--doux); }
   .badge { font-family:'Barlow Semi Condensed',sans-serif; font-weight:700; font-size:14px; padding:6px 10px; border-radius:8px; color:#fff; max-width:118px; text-align:center; line-height:1.15; flex-shrink:0; }
   .b-AST1 { background:var(--ast1); } .b-AST2 { background:var(--ast2); } .b-AST3 { background:var(--ast3); }
-  .b-POSTE { background:var(--poste); color:#3a2a00; } .b-STAG { background:var(--stag); }
+  .b-POSTE { background:var(--poste); color:#3a2a00; } .b-STAG { background:var(--stag); } .b-ISP { background:#b0306f; } .b-DISPO { background:#1e9e3e; }
   .btn { min-height:56px; border-radius:14px; border:0; font-family:'Barlow Semi Condensed',sans-serif; font-weight:700; font-size:19px; cursor:pointer; display:flex; align-items:center; justify-content:center; gap:10px; padding:0 16px; text-decoration:none; width:100%; }
   .btn-rouge { background:var(--rouge); color:#fff; }
   .btn-noir { background:#1f1f1f; color:#fff; }
@@ -294,7 +294,7 @@
     h += '<div class="section" style="padding-top:12px"><div style="font-size:14px;color:var(--doux);text-align:center">' + esc(c.onglet) + '</div>' +
       '<div class="bandeau n-' + c.engins.niveau + '"><span style="font-size:14px;font-weight:600">Engins armés</span><span class="cond" style="font-size:18px">' + esc(c.engins.texte) + '</span></div>';
     if (c.engins.messages.length) h += '<div class="bandeau n-ko" style="font-size:14px">' + c.engins.messages.map(esc).join('<br>') + '</div>';
-    var couleurs = { POSTE: ['var(--poste)', '#fff6d6', '#3a2a00'], AST1: ['var(--ast1)', '#dce8fb', '#fff'], AST2: ['var(--ast2)', '#e9f1fd', '#fff'], AST3: ['var(--ast3)', '#f1f4fb', '#fff'], STAG: ['var(--stag)', '#e3f4e6', '#fff'], ISP: ['#b0306f', '#fbe4ef', '#fff'] };
+    var couleurs = { POSTE: ['var(--poste)', '#fff6d6', '#3a2a00'], AST1: ['var(--ast1)', '#dce8fb', '#fff'], AST2: ['var(--ast2)', '#e9f1fd', '#fff'], AST3: ['var(--ast3)', '#f1f4fb', '#fff'], STAG: ['var(--stag)', '#e3f4e6', '#fff'], ISP: ['#b0306f', '#fbe4ef', '#fff'], DISPO: ['#1e9e3e', '#e4f6e8', '#fff'] };
     c.blocs.forEach(function (b) {
       var col = couleurs[b.code];
       h += '<div class="bloc" style="background:' + col[1] + '"><div class="lab" style="background:' + col[0] + ';color:' + col[2] + '"><b>' + esc(b.titre) + '</b>' + (b.sous ? '<small>' + esc(b.sous) + '</small>' : '') + '</div><div class="noms">';

@@ -599,7 +599,7 @@ test('ISP : l\'infirmier se met disponible, le chef en ajoute, ligne ISP du plan
   const sh = ss.getSheetByName(nomMois);
   assert.strictEqual(sh.cell(23, 1), 'ISP');
   assert(sh.v[22].some(v => /MICHEL V\.\nBAS F\./.test(v)), 'ligne ISP remplie');
-  assert(/Engins/.test(sh.cell(25, 1)));
+  assert(/Engins/.test(sh.cell(27, 1)));
   // l'ISP apparaît dans ses prochaines gardes et son agenda, mais ne « déclare » pas d'absence
   assert(G.apiAccueil(ISP1).gardes.some(g => g.role === 'ISP'));
   assert(!G.apiGardesADeclarer(ISP1, false).length);
@@ -618,6 +618,55 @@ test('ISP : l\'infirmier se met disponible, le chef en ajoute, ligne ISP du plan
   G.apiIspRetirer(BEN, pr2[0].ligne);
   assert(!G.apiIsp(ISP1, null).creneaux[0].presents.length);
   assert.throws(() => G.apiIsp(BOYAT, null), /Réservé/);
+});
+
+test('ligne DISPO : agents de la garde hors trinôme, calculée seule, hors armement', () => {
+  const GAELLE = 'BALUSSON Gaëlle'; // garde 4, dans aucun trinôme
+  let { p, d: dd } = planning();
+  const g4 = p.creneaux.filter(c => c.garde === '4');
+  assert(g4.every(c => c.dispo.every(n => dd.personnes[G.cleNom(n)].garde === '4')), 'seulement des agents de la garde');
+  assert(g4.some(c => c.dispo.includes(GAELLE)), 'Gaëlle en dispo');
+  assert(p.creneaux.every(c => c.dispo.every(n => !dd.personnes[G.cleNom(n)].stagiaire && !/^ISP/.test(dd.personnes[G.cleNom(n)].grade))), 'ni stagiaire ni ISP');
+  assert(p.creneaux.every(c => !c.positions.some(x => x.segments.some(s => c.dispo.includes(s.nom)))), 'pas de service et dispo à la fois');
+  const c4 = g4.find(c => c.dispo.includes(GAELLE));
+  // l'appli : bloc DISPO, rôle « DISPO » dans ses prochaines gardes, pas de déclaration d'absence
+  const j3 = G.jetons_(); j3.tokGaelle = GAELLE; G.enregistrerJetons_(j3);
+  const e = G.apiEtat('tokGaelle', c4.cle, '4');
+  assert(e.creneaux.some(x => x.blocs.some(b => b.code === 'DISPO' && b.lignes.some(l => l.texte === GAELLE))));
+  assert(G.apiAccueil('tokGaelle').gardes.some(g => g.role === 'DISPO'));
+  assert(!G.apiGardesADeclarer('tokGaelle', false).some(g => g.cle === c4.cle));
+  const ics = G.agendaIcs_('tokGaelle');
+  assert(/🟢 Dispo/.test(ics));
+  // une absence dans la garde 4 : Gaëlle (en dispo) est proposée en premier
+  const gs = G.apiGardesADeclarer(KEV, true, '4');
+  const gd = gs.find(g => g.cle === c4.cle) || gs.find(g => G.apiCandidats(KEV, g.id, G.apiPersonnesDeGarde(KEV, g.id)[0]).egaux.concat(G.apiCandidats(KEV, g.id, G.apiPersonnesDeGarde(KEV, g.id)[0]).autres).some(x => x.dispo));
+  const absent = G.apiPersonnesDeGarde(KEV, gd.id)[0];
+  const cand = G.apiCandidats(KEV, gd.id, absent);
+  const liste = cand.egaux.length && cand.egaux[0].dispo ? cand.egaux : cand.autres;
+  assert.strictEqual(liste[0].nom, GAELLE, 'en dispo = proposée en premier');
+  assert(/🟢 en dispo/.test(liste[0].info));
+  // si elle remplace, elle quitte la ligne DISPO
+  G.apiDeclarer(KEV, { id: gd.id, absent: absent, remplacant: GAELLE });
+  ({ p } = planning());
+  const apres = p.creneaux.filter(c => c.garde === '4' && c.cle === gd.cle);
+  assert(apres.every(c => !c.dispo.includes(GAELLE)), 'plus en dispo quand elle remplace');
+  // indisponible : plus en dispo
+  G.apiDeclarerIndispo(KEV, GAELLE, g4[g4.length - 1].cle, g4[g4.length - 1].cle);
+  ({ p } = planning());
+  assert(!p.creneaux.find(c => c.garde === '4' && c.cle === g4[g4.length - 1].cle).dispo.includes(GAELLE));
+  // changement de garde planifié : en dispo dans sa nouvelle garde à partir de la date
+  ss.getSheetByName('Mouvements').appendRow([G.dateMidi('2027-03-01'), 'DERAMOUDT Lucas', 'Garde', '1', 'test', new Date(), '']);
+  G.invaliderCache_();
+  ({ p } = planning());
+  const g1 = p.creneaux.filter(c => c.garde === '1');
+  assert(g1.filter(c => c.cle < '2027-03-01').every(c => !c.dispo.includes('DERAMOUDT Lucas')));
+  assert(g1.filter(c => c.cle >= '2027-03-01').every(c => c.dispo.includes('DERAMOUDT Lucas')));
+  // l'onglet du mois : ligne DISPO sous ISP
+  G.genererTout();
+  const mars = ss.getSheetByName('Mars 2027');
+  assert.strictEqual(mars.cell(25, 1), 'DISPO');
+  assert(mars.v[24].some(v => /DERAMOUDT L\./.test(v)));
+  assert(/Engins/.test(mars.cell(27, 1)) && /Alertes/.test(mars.cell(28, 1)));
 });
 
 console.log('\n' + ok + ' tests OK · ' + G.__mails.length + ' e-mails simulés');

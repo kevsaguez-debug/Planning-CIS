@@ -24,6 +24,9 @@ G.apiDeclarer('kev', { id: g1[1].id, absent: 'BOSSET Cyril', remplacant: '' });
 // un ISP disponible (ligne ISP)
 const ci = G.apiIsp('kev', '1').creneaux;
 G.apiIspAjouter('kev', ci[1].id, 'MICHEL Valérie');
+// un 10e agent dans la garde 1 (hors trinômes) : ligne DISPO
+ss.getSheetByName('Effectif').v.forEach(r => { if (r[2] === 'DERAMOUDT Lucas') r[0] = '1'; });
+G.invaliderCache_(); G.genererTout();
 while (G.__declencheurs.includes('repriseRecalcul')) G.repriseRecalcul();
 
 // GARDE=1 node test/apercu.js … → aperçu du tableur de la garde 1 (au lieu du tableur principal)
