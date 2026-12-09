@@ -273,6 +273,7 @@ function apiAccueil(jeton) {
     nbBesoins: peutRenforcer_(ctx.d, ctx.nom) ? besoinsRenfort_(ctx, ctx.nom).filter(function (b) { return ctx.gere.indexOf(b.garde) < 0; }).length : 0,
     nbAValider: renfortsAValider_(ctx, null).length,
     isp: estIsp_(p) && /^[1-4]$/.test(ctx.maGarde),
+    agendaGoogle: (abonnesAgenda_()[cleNom(ctx.nom)] || {}).email || '',
   };
 }
 
@@ -1329,28 +1330,175 @@ function agendaIcs_(jeton) {
   try { ctx = contexte_(jeton); } catch (err) {
     return calendrierIcs_('Mes gardes · lien invalide', []);
   }
+  const evs = evenementsAgenda_(ctx.d, ctx.planning, ctx.nom, ctx.maGarde, ajouterJours(ctx.aujourdhui, -31), '9999-12-31').map(function (e) {
+    return evenementIcs_(e.uid, e.cle, e.d, e.f, e.titre, e.desc, e.sansAlarme);
+  });
+  return calendrierIcs_('Mes gardes · ' + ctx.d.centre, evs);
+}
+
+/** Événements d'agenda d'un agent (lien iCal et Google Agenda) : un par rôle tenu sur un créneau. */
+function evenementsAgenda_(d, planning, nom, maGarde, depuis, jusqua) {
   const LIB = { POSTE: 'Garde postée', AST1: 'AST 1', AST2: 'AST 2', AST3: 'AST 3', STAG: 'Stagiaire', ISP: 'ISP', DISPO: 'Dispo' };
   const ENG = { POSTE: ' (en caserne)', AST1: '', AST2: '', AST3: '', STAG: '', ISP: '', DISPO: ' (en plus, hors trinôme)' };
-  const depuis = ajouterJours(ctx.aujourdhui, -31);
   const evs = [];
-  ctx.planning.creneaux.forEach(function (c) {
-    if (c.cle < depuis) return;
-    rolesDe_(c, ctx.nom).forEach(function (r, j) {
-      const autre = ctx.maGarde && c.garde !== ctx.maGarde ? ' · G' + c.garde : '';
+  planning.creneaux.forEach(function (c) {
+    if (c.cle < depuis || c.cle > jusqua) return;
+    rolesDe_(c, nom).forEach(function (r, j) {
+      const autre = maGarde && c.garde !== maGarde ? ' · G' + c.garde : '';
       const titre = (r.role === 'POSTE' ? '🟡 ' : r.role === 'ISP' ? '🩺 ' : r.role === 'DISPO' ? '🟢 ' : '🚒 ') + LIB[r.role] + ' · ' + LIB_TYPE[c.type] + (c.ferie ? ' · ' + c.ferie : '') + autre;
       const avec = [];
       c.positions.forEach(function (p) {
         if (p.role !== r.role) return;
-        p.segments.forEach(function (s) { if (s.nom && cleNom(s.nom) !== cleNom(ctx.nom) && avec.indexOf(nomCourt(s.nom)) < 0) avec.push(nomCourt(s.nom)); });
+        p.segments.forEach(function (s) { if (s.nom && cleNom(s.nom) !== cleNom(nom) && avec.indexOf(nomCourt(s.nom)) < 0) avec.push(nomCourt(s.nom)); });
       });
       const desc = 'Garde ' + c.garde + ' · ' + hh(r.d) + ' – ' + hh(r.f) + '\nTu es en ' + LIB[r.role] + ENG[r.role] +
         (avec.length ? '\nAvec : ' + avec.join(', ') : '') + '\nEngins : ' + enginsDe_(c).texte +
         (r.role === 'ISP' ? '\n\nPlus disponible ? Retire-toi dans l\'appli (🩺 Disponibilités ISP).' : '\n\nUne absence ? Déclare-la dans l\'appli.');
-      evs.push(evenementIcs_('g' + c.garde + '-' + c.cle + '-' + c.type + '-' + r.role + '-' + j, c.cle, r.d, r.f, titre, desc, r.role === 'DISPO'));
+      evs.push({ uid: 'g' + c.garde + '-' + c.cle + '-' + c.type + '-' + r.role + '-' + j, cle: c.cle, d: r.d, f: r.f, titre: titre, desc: desc, sansAlarme: r.role === 'DISPO' });
     });
   });
-  return calendrierIcs_('Mes gardes · ' + ctx.d.centre, evs);
+  return evs;
 }
+
+// ======================= GOOGLE AGENDA =============================
+//
+// L'agent donne l'adresse de son compte Google dans l'appli : ses gardes arrivent dans son Google Agenda
+// comme des invitations, envoyées depuis un agenda dédié du propriétaire (« Gardes · … (synchro) »),
+// sans e-mail. Mises à jour quelques minutes après chaque recalcul (et chaque nuit), sur HORIZON_JOURS.
+// Les adresses sont gardées dans les propriétés du script, jamais dans le classeur.
+
+const PROP_AGENDAS = 'AGENDAS_GOOGLE', PROP_AGENDA_ID = 'AGENDA_SYNCHRO_ID';
+
+function abonnesAgenda_() {
+  const p = PropertiesService.getScriptProperties().getProperty(PROP_AGENDAS);
+  return p ? JSON.parse(p) : {};
+}
+function enregistrerAbonnes_(a) { PropertiesService.getScriptProperties().setProperty(PROP_AGENDAS, JSON.stringify(a)); }
+function aDesAbonnesAgenda_() { return !!PropertiesService.getScriptProperties().getProperty(PROP_AGENDA_ID) || Object.keys(abonnesAgenda_()).length > 0; }
+
+function apiActiverAgendaGoogle(jeton, email) {
+  const ctx = contexte_(jeton);
+  email = String(email || '').trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/.test(email)) throw new Error('Adresse e-mail invalide.');
+  const a = abonnesAgenda_();
+  a[cleNom(ctx.nom)] = { nom: ctx.nom, email: email, depuis: ctx.aujourdhui };
+  enregistrerAbonnes_(a);
+  programmerSynchro_();
+  return { ok: true, email: email };
+}
+
+function apiDesactiverAgendaGoogle(jeton) {
+  const ctx = contexte_(jeton);
+  const a = abonnesAgenda_();
+  delete a[cleNom(ctx.nom)];
+  enregistrerAbonnes_(a);
+  programmerSynchro_(); // ses gardes à venir sont retirées de son agenda
+  return { ok: true };
+}
+
+function programmerSynchro_() {
+  const deja = ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === 'synchroAgendas'; });
+  if (!deja) ScriptApp.newTrigger('synchroAgendas').timeBased().after(1000).create(); // part dans la minute
+}
+
+/** Déclencheur ponctuel. */
+function synchroAgendas() {
+  ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'synchroAgendas') ScriptApp.deleteTrigger(t); });
+  synchroAgendas_(classeur_(), 270000);
+}
+
+/** Menu : synchronise tout de suite (et fait accepter l'accès à Google Agenda la première fois). */
+function synchroAgendasMenu() {
+  const ss = SpreadsheetApp.getActive();
+  PropertiesService.getScriptProperties().setProperty('SS_ID', ss.getId());
+  const r = synchroAgendas_(ss, 240000);
+  SpreadsheetApp.getUi().alert('📅 Google Agenda', r.abonnes + ' agent(s) inscrit(s) · ' + r.crees + ' événement(s) créé(s), ' + r.supprimes + ' retiré(s)' +
+    (r.reste ? ' · ' + r.reste + ' restant(s) : la suite part toute seule dans une minute.' : ' · à jour.'), SpreadsheetApp.getUi().ButtonSet.OK);
+}
+
+function agendaSynchro_(ss, creer) {
+  const props = PropertiesService.getScriptProperties();
+  const id = props.getProperty(PROP_AGENDA_ID);
+  let cal = id ? CalendarApp.getCalendarById(id) : null;
+  if (!cal && creer) {
+    const centre = nettoyer((ss.getSheetByName(ONGLET.PARAM) ? lireDonnees(ss).centre : '') || 'CIS');
+    cal = CalendarApp.createCalendar('Gardes · ' + centre + ' (synchro)', { summary: 'Envoie à chaque agent inscrit ses gardes en invitations. Ne pas modifier à la main : recalculé automatiquement.' });
+    props.setProperty(PROP_AGENDA_ID, cal.getId());
+  }
+  return cal;
+}
+
+/** Empreinte courte d'un texte (pour savoir si un événement a changé). */
+function empreinte_(t) {
+  let h = 5381;
+  for (let i = 0; i < t.length; i++) h = ((h * 33) ^ t.charCodeAt(i)) >>> 0;
+  return h.toString(36);
+}
+
+/**
+ * Met les agendas des inscrits en conformité avec le planning (de aujourd'hui à HORIZON_JOURS) :
+ * crée ce qui manque, retire ce qui a changé ou disparu. S'arrête au bout de « budget » ms et reprend ensuite.
+ */
+function synchroAgendas_(ss, budget) {
+  const debut = Date.now();
+  const lock = LockService.getUserLock(); // toutes les exécutions tournent avec le compte du propriétaire
+  if (!lock.tryLock(1000)) { programmerSynchro_(); return { abonnes: 0, crees: 0, supprimes: 0, reste: 1 }; }
+  try {
+    const abonnes = abonnesAgenda_();
+    const cal = agendaSynchro_(ss, Object.keys(abonnes).length > 0);
+    if (!cal) return { abonnes: 0, crees: 0, supprimes: 0, reste: 0 };
+    const d = lireDonnees(ss);
+    const planning = construirePlanning(d);
+    appliquerRemplacements(planning, d);
+    evaluerCouverture(planning, d);
+    const auj = Utilities.formatDate(new Date(), d.tz, 'yyyy-MM-dd');
+    const fin = ajouterJours(auj, HORIZON_JOURS);
+    const date = function (cle, h) {
+      const k = ajouterJours(cle, Math.floor(h / 24)), x = h % 24;
+      return Utilities.parseDate(k + ' ' + pad2(Math.floor(x)) + ':' + pad2(Math.round((x % 1) * 60)), d.tz, 'yyyy-MM-dd HH:mm');
+    };
+    // Ce qui doit exister
+    const voulu = {};
+    Object.keys(abonnes).forEach(function (k) {
+      const a = abonnes[k], p = d.personnes[k];
+      if (!p || !p.disponible) return; // parti : ses gardes à venir sont retirées
+      evenementsAgenda_(d, planning, p.nom, /^[1-4]$/.test(p.garde) ? p.garde : '', auj, fin).forEach(function (e) {
+        const cle = k.replace(/\s+/g, '_') + '|' + e.uid.replace(/-/g, '|');
+        const desc = e.desc + '\n\nInvitation automatique : ne réponds pas Oui / Non, ça ne change rien au planning.';
+        voulu[cle] = { titre: e.titre, debut: date(e.cle, e.d), fin: date(e.cle, e.f), desc: desc, email: a.email, jour: e.cle,
+          sig: empreinte_([e.titre, e.cle, e.d, e.f, desc, a.email].join('|')) };
+      });
+    });
+    // Ce qui existe (événements de l'agenda de synchro à partir d'aujourd'hui)
+    const existe = {}, aSupprimer = [];
+    cal.getEvents(date(auj, 0), date(fin, 48)).forEach(function (ev) {
+      const t = String(ev.getTag('k') || ''), i = t.lastIndexOf('#');
+      if (i < 0) return; // pas un événement de la synchro
+      const cle = t.slice(0, i), sig = t.slice(i + 1);
+      const jour = cle.split('|').slice(2, 5).join('-'); // nom|gG|aaaa|mm|jj|…
+      if (jour < auj) return; // garde commencée la veille : on n'y touche plus
+      if (!voulu[cle] || voulu[cle].sig !== sig || existe[cle]) aSupprimer.push(ev);
+      else existe[cle] = true;
+    });
+    const aCreer = Object.keys(voulu).filter(function (k) { return !existe[k]; })
+      .sort(function (x, y) { return voulu[x].jour < voulu[y].jour ? -1 : voulu[x].jour > voulu[y].jour ? 1 : 0; });
+    let crees = 0, supprimes = 0, panne = '';
+    const temps = function () { return Date.now() - debut < budget; };
+    try {
+      for (let i = 0; i < aSupprimer.length && temps(); i++) { aSupprimer[i].deleteEvent(); supprimes++; }
+      for (let i = 0; i < aCreer.length && temps(); i++) {
+        const v = voulu[aCreer[i]];
+        const ev = cal.createEvent(v.titre, v.debut, v.fin, { description: v.desc, guests: v.email, sendInvites: false });
+        ev.setTag('k', aCreer[i] + '#' + v.sig);
+        crees++;
+      }
+    } catch (err) { panne = String(err); console.error('Synchro Google Agenda : ' + panne); } // quota Google : on reprendra plus tard
+    const reste = aSupprimer.length - supprimes + aCreer.length - crees;
+    if (reste) programmerSynchro_();
+    return { abonnes: Object.keys(abonnes).length, crees: crees, supprimes: supprimes, reste: reste, panne: panne };
+  } finally { lock.releaseLock(); }
+}
+
 
 function calendrierIcs_(nom, evs) {
   const l = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//CIS Pont-de-Veyle//Planning//FR', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH',

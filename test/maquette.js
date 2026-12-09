@@ -141,6 +141,24 @@ function formatDate(date, tz, fmt) {
   return fmt.replace(/'([^']*)'/g, '\u0001$1\u0001').replace('yyyy', p.year).replace('MM', p.month).replace('dd', p.day).replace('HH', p.hour).replace('mm', p.minute).replace('ss', p.second).replace(/\u0001/g, '');
 }
 
+/** Faux Google Agenda : événements avec invités et tags. */
+function agendaFactice(id, nom, ctx) {
+  const evs = [];
+  return {
+    evs, getId: () => id, getName: () => nom,
+    createEvent(titre, debut, fin, o) {
+      ctx.__appelsAgenda++;
+      const ev = { titre, debut, fin, o, tags: {}, suppr: false,
+        getTitle: () => ev.titre, getStartTime: () => ev.debut, getEndTime: () => ev.fin, getDescription: () => ev.o.description,
+        getTag: k => (k in ev.tags ? ev.tags[k] : null), setTag(k, v) { ev.tags[k] = v; return ev; },
+        deleteEvent() { ctx.__appelsAgenda++; ev.suppr = true; } };
+      evs.push(ev); return ev;
+    },
+    getEvents: (a, b) => evs.filter(e => !e.suppr && e.debut < b && a < e.fin),
+    actifs: () => evs.filter(e => !e.suppr),
+  };
+}
+
 function creerContexte(ss) {
   const props = {}, docProps = {};
   const mails = [];
@@ -164,7 +182,7 @@ function creerContexte(ss) {
       getScriptProperties: () => ({ getProperty: k => (k in props ? props[k] : null), setProperty: (k, v) => { props[k] = String(v); }, deleteProperty: k => { delete props[k]; } }),
       getDocumentProperties: () => ({ getProperty: k => (k in docProps ? docProps[k] : null), setProperty: (k, v) => { docProps[k] = String(v); } }),
     },
-    LockService: { getDocumentLock: () => ({ tryLock: () => true, releaseLock() {} }), getScriptLock: () => ({ tryLock: () => !ctx.__occupe, releaseLock() {} }) },
+    LockService: { getDocumentLock: () => ({ tryLock: () => true, releaseLock() {} }), getScriptLock: () => ({ tryLock: () => !ctx.__occupe, releaseLock() {} }), getUserLock: () => ({ tryLock: () => true, releaseLock() {} }) },
     CacheService: { getScriptCache: () => ({
       get: k => (ctx.__cache.has(k) ? ctx.__cache.get(k) : null), put: (k, v) => { ctx.__cache.set(k, String(v)); },
       getAll: ks => { const o = {}; ks.forEach(k => { if (ctx.__cache.has(k)) o[k] = ctx.__cache.get(k); }); return o; },
@@ -176,9 +194,17 @@ function creerContexte(ss) {
       getFileById: id => ({ getParents: () => ({ hasNext: () => false }), moveTo() {}, setSharing(a, p) { ctx.__partages[id] = a + ':' + p; } }),
       Access: { ANYONE_WITH_LINK: 'ANYONE_WITH_LINK' }, Permission: { VIEW: 'VIEW' },
     },
-    ScriptApp: { getProjectTriggers: () => ctx.__declencheurs.map(n => ({ getHandlerFunction: () => n })), deleteTrigger(t) { ctx.__declencheurs.splice(ctx.__declencheurs.indexOf(t.getHandlerFunction()), 1); }, newTrigger: n => chainable({ create() { if (n === 'repriseRecalcul') ctx.__declencheurs.push(n); } }), getService: () => ({ getUrl: () => 'https://script.google.com/macros/s/TEST/exec' }) },
+    ScriptApp: { getProjectTriggers: () => ctx.__declencheurs.map(n => ({ getHandlerFunction: () => n })), deleteTrigger(t) { ctx.__declencheurs.splice(ctx.__declencheurs.indexOf(t.getHandlerFunction()), 1); }, newTrigger: n => chainable({ create() { if (n === 'repriseRecalcul' || n === 'synchroAgendas') ctx.__declencheurs.push(n); } }), getService: () => ({ getUrl: () => 'https://script.google.com/macros/s/TEST/exec' }) },
     Utilities: {
       formatDate, getUuid: () => require('crypto').randomUUID(),
+      // « yyyy-MM-dd HH:mm » dans le fuseau tz (Europe/Paris)
+      parseDate: (t, tz, fmt) => {
+        const m = String(t).match(/^(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d)$/);
+        const naif = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]);
+        const vu = formatDate(new Date(naif), tz, 'yyyy-MM-dd HH:mm').match(/^(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d)$/);
+        const decal = Date.UTC(+vu[1], +vu[2] - 1, +vu[3], +vu[4], +vu[5]) - naif;
+        return new Date(naif - decal);
+      },
       newBlob: t => ({ getBytes: () => Buffer.from(String(t), 'utf8') }),
     },
     HtmlService: {
@@ -186,6 +212,11 @@ function creerContexte(ss) {
       XFrameOptionsMode: { ALLOWALL: 1 },
     },
     ContentService: { createTextOutput: t => chainable({ texte: t }), MimeType: { ICAL: 'ical' } },
+    CalendarApp: {
+      createCalendar(nom) { const id = 'agenda-' + Object.keys(ctx.__agendas).length; ctx.__agendas[id] = agendaFactice(id, nom, ctx); return ctx.__agendas[id]; },
+      getCalendarById: id => ctx.__agendas[id] || null,
+    },
+    __agendas: {}, __appelsAgenda: 0,
     __mails: mails, __props: props, __dialogues: [], __autres: {}, __partages: {}, __declencheurs: [], __occupe: false, __cache: new Map(),
   };
   vm.createContext(ctx);

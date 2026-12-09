@@ -246,21 +246,50 @@
   // ---------- Agenda ----------
   function agenda() {
     var url = S.accueil.urlAgenda, webcal = url.replace(/^https?:/, 'webcal:');
+    var g = S.accueil.agendaGoogle;
     var h = entete('Mes gardes dans mon agenda', 'accueil()') + '<div class="section">' +
-      '<div class="carte" style="line-height:1.45">Tes gardes s\'ajoutent dans l\'agenda de ton téléphone, avec ton rôle et une alerte 1 h avant. ' +
+      '<div class="carte" style="line-height:1.45">Tes gardes s\'ajoutent dans ton agenda, avec ton rôle. ' +
       'Elles se <b>mettent à jour toutes seules</b> (remplacements compris, même dans une autre garde) : à faire une seule fois.</div>' +
-      '<div class="etiquette">iPhone</div>' +
+      '<div class="etiquette">Tu as un compte Google (Gmail) ? Le plus simple</div>';
+    if (g) {
+      h += '<div class="carte" style="line-height:1.5;border-left:5px solid #1e9e3e">✅ Tes gardes arrivent dans le Google Agenda de <b>' + esc(g) + '</b>, ' +
+        'quelques minutes après chaque changement.<div class="det" style="font-size:13px;margin-top:6px">Ce sont des invitations de « Gardes · ' + esc(S.accueil.centre) + ' » : ' +
+        'inutile de répondre Oui / Non, une absence se déclare dans l\'appli.</div></div>' +
+        '<button class="btn btn-blanc" onclick="desactiverGoogle()">Ne plus les recevoir dans Google Agenda</button>';
+    } else {
+      h += '<div class="carte" style="font-size:15px;line-height:1.5">Donne l\'adresse de ton compte Google : tes gardes y arrivent toutes seules (téléphone compris), ' +
+        'mises à jour en quelques minutes. Rien d\'autre à faire.</div>' +
+        '<input type="email" id="gmail" placeholder="prenom.nom@gmail.com" autocomplete="email" inputmode="email">' +
+        '<button class="btn btn-rouge" onclick="activerGoogle()">Recevoir mes gardes dans Google Agenda</button>' +
+        '<div class="det" style="font-size:13px">Ton adresse ne sert qu\'à ça. Elle n\'apparaît dans aucun tableur.</div>';
+    }
+    h += '<div class="etiquette" style="margin-top:18px">Sans compte Google · iPhone</div>' +
       '<button class="btn btn-rouge" onclick="copier(\'lienAgenda\')">1 · Copier mon lien d\'agenda</button>' +
       '<div class="carte" style="font-size:15px;line-height:1.55">2 · Ouvre <b>Réglages</b> → <b>Calendrier</b> → <b>Comptes</b> → <b>Ajouter un compte</b> → <b>Autre</b> → ' +
       '<b>Ajouter un calendrier avec abonnement</b><br>3 · Colle le lien → <b>Suivant</b> → <b>Enregistrer</b>.' +
       '<div class="det" style="font-size:13px;margin-top:8px">Conseil : Réglages → Calendrier → Comptes → Récupérer les données → toutes les 15 min.</div></div>' +
       '<a class="lien" href="' + esc(webcal) + '">Avec Safari : s\'abonner en un clic</a>' +
-      '<div class="etiquette">Android / Google Agenda</div>' +
+      '<div class="etiquette">Autre agenda (abonnement par lien)</div>' +
       '<div class="carte det" style="font-size:14px;line-height:1.45">Sur un ordinateur : Google Agenda → « Autres agendas » + → « À partir de l\'URL » → colle le lien. ' +
       'Google met à jour ces agendas toutes les 8 à 24 h : pour l\'immédiat, l\'appli fait foi.</div>' +
       '<input type="text" id="lienAgenda" readonly value="' + esc(url) + '" style="font-size:13px">' +
       '<div class="carte det" style="font-size:13px">Ce lien est personnel : ne le partage pas.</div></div>';
     app.innerHTML = h;
+  }
+  function activerGoogle() {
+    var v = (document.getElementById('gmail').value || '').trim();
+    if (!/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(v)) { alert('Adresse e-mail invalide.'); return; }
+    charge('Enregistrement…');
+    api('apiActiverAgendaGoogle', [v], function (r) {
+      S.accueil.agendaGoogle = r.email;
+      alert('C\'est noté : tes gardes arrivent dans ton Google Agenda d\'ici quelques minutes.');
+      agenda();
+    });
+  }
+  function desactiverGoogle() {
+    if (!confirm('Retirer tes gardes de ton Google Agenda ?')) return;
+    charge('Enregistrement…');
+    api('apiDesactiverAgendaGoogle', [], function () { S.accueil.agendaGoogle = ''; agenda(); });
   }
   function copier(id) {
     var i = document.getElementById(id); i.select(); i.setSelectionRange(0, 9999);

@@ -133,6 +133,7 @@ function onOpen() {
     .addItem('📄 Créer / mettre à jour les tableurs par garde', 'creerTableursGarde')
     .addItem('📱 Liens personnels de l\'appli', 'afficherLiens')
     .addItem('📱 Régénérer le lien d\'une personne', 'regenererLien')
+    .addItem('📅 Google Agenda : synchroniser maintenant', 'synchroAgendasMenu')
     .addToUi();
 }
 
@@ -459,6 +460,7 @@ function genererSansVerrou(ss, moisCibles) {
   if (!moisCibles) { ecrireLibellesDates(ss); try { caseRecalcul_(ss, d.tz); } catch (e) { /* jamais bloquant */ } }
   invaliderCache_();
   majTableursGarde_(ss, d, planning, moisCibles);
+  try { if (aDesAbonnesAgenda_()) programmerSynchro_(); } catch (e) { /* Google Agenda : jamais bloquant */ }
 }
 
 // ======================= TABLEURS PAR GARDE =======================

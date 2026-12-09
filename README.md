@@ -49,6 +49,15 @@ ni indisponibles, ni agents déjà de service ce jour-là. Changements de garde 
 Information seulement : ne compte pas dans l'armement des engins. Dans l'appli, un agent en dispo est proposé en premier
 pour remplacer un absent de sa garde.
 
+## Google Agenda
+
+Dans l'appli (📅 Mes gardes dans mon agenda), l'agent donne l'adresse de son compte Google : ses gardes arrivent
+dans son Google Agenda en invitations (sans e-mail), depuis un agenda dédié du propriétaire « Gardes · … (synchro) ».
+Synchro quelques minutes après chaque recalcul et chaque nuit, de aujourd'hui à +120 jours (déclencheur `synchroAgendas`,
+reprise automatique si le temps manque). Adresses dans les propriétés du script, jamais dans le classeur.
+1re fois : menu **📅 Google Agenda : synchroniser maintenant** pour accepter l'accès à Google Agenda.
+Le lien iCal (abonnement) reste pour ceux qui n'ont pas de compte Google.
+
 ## Qui voit quoi
 
 - **Tableur principal** : super admin(s) uniquement (toutes les gardes).

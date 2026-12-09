@@ -93,6 +93,7 @@ const html = fs.readFileSync(path.join(__dirname, '..', 'src', 'Appli.html'), 'u
   await page.evaluate(() => ispEcran(null)); await shot('22-isp-disponibilites');
   await ouvrir('kev');
   await page.evaluate(() => ispEcran('1')); await shot('23-isp-chef');
+  await page.evaluate(() => agenda()); await shot('24-agenda', true);
   await browser.close();
   console.log(erreurs.length ? 'ERREURS :\n' + erreurs.join('\n') : 'Aucune erreur JS');
 })();

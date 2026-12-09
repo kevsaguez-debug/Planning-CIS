@@ -15,9 +15,14 @@ const test = (nom, fn) => { fn(); ok++; console.log('✔ ' + nom); };
 // Les écritures de l'appli redessinent les tableurs en arrière-plan (déclencheur « repriseRecalcul »).
 // Dans les tests, ce déclencheur part juste après l'appel (sauf si G.__sansFond).
 ['apiDeclarer', 'apiAnnuler', 'apiProposerRenfort', 'apiValiderRenfort', 'apiDeclarerIndispo', 'apiModifierIndispo', 'apiEnregistrerAgent',
-  'apiEnregistrerTrinomes', 'apiSupprimerTrinomes', 'apiEnregistrerReglages', 'apiRecalculer', 'apiAnnulerMouvement', 'apiIspAjouter', 'apiIspRetirer'].forEach(n => {
+  'apiEnregistrerTrinomes', 'apiSupprimerTrinomes', 'apiEnregistrerReglages', 'apiRecalculer', 'apiAnnulerMouvement', 'apiIspAjouter', 'apiIspRetirer', 'apiActiverAgendaGoogle', 'apiDesactiverAgendaGoogle'].forEach(n => {
   const orig = G[n];
-  G[n] = (...a) => { const r = orig(...a); if (!G.__sansFond && !G.__occupe && G.__declencheurs.includes('repriseRecalcul')) G.repriseRecalcul(); return r; };
+  G[n] = (...a) => {
+    const r = orig(...a);
+    if (!G.__sansFond && !G.__occupe && G.__declencheurs.includes('repriseRecalcul')) G.repriseRecalcul();
+    if (!G.__sansFond && G.__declencheurs.includes('synchroAgendas')) G.synchroAgendas();
+    return r;
+  };
 });
 
 test('initialiser crée les onglets', () => {
@@ -667,6 +672,63 @@ test('ligne DISPO : agents de la garde hors trinôme, calculée seule, hors arme
   assert.strictEqual(mars.cell(25, 1), 'DISPO');
   assert(mars.v[24].some(v => /DERAMOUDT L\./.test(v)));
   assert(/Engins/.test(mars.cell(27, 1)) && /Alertes/.test(mars.cell(28, 1)));
+});
+
+test('Google Agenda : invitations créées, mises à jour au changement, retirées à la désinscription', () => {
+  const KEV_MAIL = 'kevin.test@gmail.com', BOY_MAIL = 'fabien.test@gmail.com';
+  assert.throws(() => G.apiActiverAgendaGoogle(KEV, 'pas-une-adresse'), /invalide/);
+  G.apiActiverAgendaGoogle(KEV, ' Kevin.Test@Gmail.com ');
+  assert.strictEqual(G.apiAccueil(KEV).agendaGoogle, KEV_MAIL);
+  assert(!JSON.stringify(ss.getSheets().map(sh => sh.v)).includes(KEV_MAIL), 'adresse absente du classeur');
+  const cal = Object.values(G.__agendas)[0];
+  assert(cal && /Gardes · .*\(synchro\)/.test(cal.getName()), 'agenda de synchro créé');
+  let evs = cal.actifs();
+  assert(evs.length > 10, 'gardes de Kevin créées : ' + evs.length);
+  assert(evs.every(e => e.o.guests === KEV_MAIL && e.o.sendInvites === false), 'invitation sans e-mail');
+  // mêmes événements que le lien iCal (titres), sur l'horizon de l'appli
+  const auj = ev("Utilities.formatDate(new Date(), 'Europe/Paris', 'yyyy-MM-dd')"); // horloge de la maquette
+  const d0 = planning();
+  const attendus = G.evenementsAgenda_(d0.d, d0.p, 'SAGUEZ Kevin', '1', auj, G.ajouterJours(auj, 120));
+  assert.strictEqual(evs.length, attendus.length);
+  const premier = attendus[0], e0 = evs.find(e => e.titre === premier.titre);
+  assert(e0, premier.titre);
+  // heure de Paris : une nuit commence à 19h et finit le lendemain à 07h
+  const nuit = evs.find(e => / · Nuit/.test(e.titre));
+  assert.strictEqual(G.Utilities.formatDate(nuit.debut, 'Europe/Paris', 'HH:mm'), '19:00');
+  assert.strictEqual(G.Utilities.formatDate(nuit.fin, 'Europe/Paris', 'HH:mm'), '07:00');
+  // relancer sans changement : rien ne bouge
+  const appels = G.__appelsAgenda;
+  let r = G.synchroAgendas_(ss, 60000);
+  assert.strictEqual(r.crees + r.supprimes, 0); assert.strictEqual(G.__appelsAgenda, appels);
+  // un remplacement : seul l'événement concerné change
+  G.apiActiverAgendaGoogle(BOYAT, BOY_MAIL);
+  const avantB = cal.actifs().filter(e => e.o.guests === BOY_MAIL).length;
+  const gb = G.apiGardesADeclarer(BOYAT, false)[0];
+  const cand = G.apiCandidats(BOYAT, gb.id, null).egaux.find(x => x.nom !== 'SAGUEZ Kevin');
+  G.apiDeclarer(BOYAT, { id: gb.id, remplacant: cand.nom });
+  while (G.__declencheurs.includes('repriseRecalcul')) G.repriseRecalcul();
+  while (G.__declencheurs.includes('synchroAgendas')) G.synchroAgendas();
+  const apresB = cal.actifs().filter(e => e.o.guests === BOY_MAIL);
+  assert(apresB.length < avantB, 'Fabien n\'a plus cette garde dans son agenda');
+  assert(cal.actifs().filter(e => e.o.guests === KEV_MAIL).length === evs.length, 'agenda de Kevin intact');
+  // désinscription : ses gardes à venir disparaissent
+  G.apiDesactiverAgendaGoogle(BOYAT);
+  assert(!cal.actifs().some(e => e.o.guests === BOY_MAIL));
+  assert(!G.apiAccueil(BOYAT).agendaGoogle);
+  // budget dépassé : la suite est reprogrammée
+  G.apiDesactiverAgendaGoogle(KEV);
+  G.__sansFond = true;
+  G.apiActiverAgendaGoogle(KEV, KEV_MAIL);
+  r = G.synchroAgendas_(ss, -1);
+  assert(r.reste > 0 && G.__declencheurs.includes('synchroAgendas'), 'reprise programmée');
+  G.synchroAgendas();
+  assert.strictEqual(cal.actifs().filter(e => e.o.guests === KEV_MAIL).length, evs.length);
+  G.__sansFond = false;
+  // un recalcul relance la synchro
+  G.genererTout();
+  assert(G.__declencheurs.includes('synchroAgendas'));
+  G.synchroAgendas();
+  G.apiDesactiverAgendaGoogle(KEV);
 });
 
 console.log('\n' + ok + ' tests OK · ' + G.__mails.length + ' e-mails simulés');
