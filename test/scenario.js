@@ -30,6 +30,10 @@ test('initialiser crée les onglets', () => {
   const noms = ss.getSheets().map(s => s.getName());
   ['Paramètres', 'Gardes', 'Trinômes', 'Effectif', 'Calendrier', 'Remplacements', 'Mouvements', 'Historique', '📱 Mode d\'emploi'].forEach(n => assert(noms.includes(n), n));
   assert(!noms.includes('Feuille 1'));
+  // adresse du super admin (vide à l'initialisation : elle viendrait d'Effectif › Mail)
+  const par = ss.getSheetByName('Paramètres'), lp = par.v.findIndex(x => x[0] === 'E-mail du super admin');
+  assert.strictEqual(par.v[lp][1], '');
+  par.v[lp][1] = 'admin.test@gmail.com'; G.invaliderCache_();
 });
 
 // Adresse de l'appli
