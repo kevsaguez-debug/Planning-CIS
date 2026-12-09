@@ -682,6 +682,7 @@ test('Google Agenda : invitations créées, mises à jour au changement, retiré
   assert(!JSON.stringify(ss.getSheets().map(sh => sh.v)).includes(KEV_MAIL), 'adresse absente du classeur');
   const cal = Object.values(G.__agendas)[0];
   assert(cal && /Gardes · .*\(synchro\)/.test(cal.getName()), 'agenda de synchro créé');
+  assert(cal.masque && !cal.selectionne, 'agenda de synchro masqué chez le propriétaire');
   let evs = cal.actifs();
   assert(evs.length > 10, 'gardes de Kevin créées : ' + evs.length);
   assert(evs.every(e => e.o.guests === KEV_MAIL && e.o.sendInvites === false), 'invitation sans e-mail');

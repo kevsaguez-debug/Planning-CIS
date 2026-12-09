@@ -1425,6 +1425,11 @@ function agendaSynchro_(ss, creer) {
     cal = CalendarApp.createCalendar('Gardes · ' + centre + ' (synchro)', { summary: 'Envoie à chaque agent inscrit ses gardes en invitations. Ne pas modifier à la main : recalculé automatiquement.' });
     props.setProperty(PROP_AGENDA_ID, cal.getId());
   }
+  // Cet agenda vit dans le compte du propriétaire du script et contient les gardes de TOUS les inscrits :
+  // on le masque chez lui (sinon il voit tout le monde, et ses propres gardes en double avec l'invitation).
+  if (cal && props.getProperty('AGENDA_SYNCHRO_MASQUE') !== '1') {
+    try { cal.setSelected(false); cal.setHidden(true); props.setProperty('AGENDA_SYNCHRO_MASQUE', '1'); } catch (e) { console.error('Masquage agenda : ' + e); }
+  }
   return cal;
 }
 

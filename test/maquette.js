@@ -145,7 +145,8 @@ function formatDate(date, tz, fmt) {
 function agendaFactice(id, nom, ctx) {
   const evs = [];
   return {
-    evs, getId: () => id, getName: () => nom,
+    evs, getId: () => id, getName: () => nom, masque: false, selectionne: true,
+    setHidden(v) { this.masque = v; return this; }, setSelected(v) { this.selectionne = v; return this; },
     createEvent(titre, debut, fin, o) {
       ctx.__appelsAgenda++;
       const ev = { titre, debut, fin, o, tags: {}, suppr: false,
