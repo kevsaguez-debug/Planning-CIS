@@ -198,7 +198,7 @@ function initParametres(ss) {
     ['Centre', 'CIS Pont-de-Veyle', 'affiché dans l\'appli et en titre des mois'],
     ['Année', INIT.annee, ''],
     ['Super admin', 'SAGUEZ Kevin', 'voit et gère les 4 gardes dans l\'appli. Plusieurs : séparer les noms par des virgules'],
-    ['E-mail du super admin', 'kevsaguez@gmail.com', 'reçoit les modifications d\'effectif faites par les chefs. Plusieurs : séparer par des virgules'],
+    ['E-mail du super admin', '', 'vide = son adresse dans Effectif › Mail. Reçoit les modifications d\'effectif faites par les chefs'],
     ['Copie de toutes les notifications au super admin', 'Non', 'Oui = reçoit aussi les absences de toutes les gardes'],
     ['Adresse de l\'appli', 'https://script.google.com/macros/s/AKfycbySx_wRAFeOJjLVCztmnk_CR0OthVvWim6jBWAQ_qvK8gJrna6igbylEngSS-SUjUhgGQ/exec', 'adresse du déploiement (se termine par /exec). Mise à jour du code : Gérer les déploiements › Nouvelle version, l\'adresse ne change pas'],
     ['Tableurs de garde lisibles par lien', 'Oui', 'Oui = toute personne ayant le lien peut LIRE le tableur de sa garde (pas besoin de compte Google). Non = partage à faire à la main dans Drive'],

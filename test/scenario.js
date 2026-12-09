@@ -724,7 +724,9 @@ test('Google Agenda : invitations créées, mises à jour au changement, retiré
   assert(!cal.actifs().some(e => e.o.guests === BOY_MAIL));
   assert(!G.apiAccueil(BOYAT).agendaGoogle);
   { const eff = ss.getSheetByName('Effectif').v, h = eff.findIndex(r => r.includes('Nom'));
-    assert.strictEqual(eff.find(r => r[eff[h].indexOf('Nom')] === 'BOYAT Fabien')[eff[h].indexOf('Mail')], '', 'mail effacé à la désinscription'); }
+    const l = eff.find(r => r[eff[h].indexOf('Nom')] === 'BOYAT Fabien');
+    assert.strictEqual(l[eff[h].indexOf('Mail')], BOY_MAIL, 'adresse gardée dans l\'effectif');
+    assert.strictEqual(l[eff[h].indexOf('Agenda Google')], false, 'case Agenda décochée'); }
   // budget dépassé : la suite est reprogrammée
   G.apiDesactiverAgendaGoogle(KEV);
   G.__sansFond = true;
@@ -826,38 +828,79 @@ test('Google Agenda : adresse refusée par Google retirée et bloquée, sans nou
   G.retirerAdresseAgenda_(FAUTE); // rebloquée pour la suite
 });
 
-test('Effectif : une adresse tapée dans la colonne Mail inscrit l\'agent, une case vidée le désinscrit', () => {
+test('Effectif : Mail = carnet d\'adresses, case « Agenda Google » = inscription', () => {
   const eff = ss.getSheetByName('Effectif'), h = eff.v.findIndex(r => r.includes('Nom'));
-  const cM = eff.v[h].indexOf('Mail'), cN = eff.v[h].indexOf('Nom');
-  assert(cM > 0, 'colonne Mail présente');
+  const cM = eff.v[h].indexOf('Mail'), cA = eff.v[h].indexOf('Agenda Google'), cN = eff.v[h].indexOf('Nom');
+  assert(cM > 0 && cA > cM, 'colonnes Mail puis Agenda Google');
   const ligne = eff.v.findIndex(r => r[cN] === 'BOSSET Cyril') + 1;
   const cal = Object.values(G.__agendas)[0];
-  // saisie à la main (+ déclencheur onEdit) : synchro seulement, pas de recalcul
+  const synchro = () => { G.invaliderCache_(); G.synchroAgendas_(ss, 60000); };
+  // une adresse seule ne l'inscrit pas
   eff.set(ligne, cM + 1, ' Cyril.Test@Gmail.com ');
   G.__declencheurs.length = 0;
   G.surModification({ range: eff.getRange(ligne, cM + 1) });
   assert(G.__declencheurs.includes('synchroAgendas') && !G.__declencheurs.includes('repriseRecalcul'), G.__declencheurs.join());
   while (G.__declencheurs.includes('synchroAgendas')) G.synchroAgendas();
+  assert(!G.apiAccueil(BOSSET).agendaGoogle, 'adresse seule : pas inscrit');
+  // case cochée : inscrit
+  eff.set(ligne, cA + 1, true);
+  G.__declencheurs.length = 0;
+  G.surModification({ range: eff.getRange(ligne, cA + 1) });
+  assert(G.__declencheurs.includes('synchroAgendas') && !G.__declencheurs.includes('repriseRecalcul'));
+  while (G.__declencheurs.includes('synchroAgendas')) G.synchroAgendas();
   assert.strictEqual(G.apiAccueil(BOSSET).agendaGoogle, 'cyril.test@gmail.com');
   assert(cal.actifs().filter(e => e.o.guests === 'cyril.test@gmail.com').length > 5, 'gardes envoyées');
   // adresse mal formée : ignorée, l'inscription reste
-  eff.set(ligne, cM + 1, 'cyril.test@gmail'); G.invaliderCache_(); G.synchroAgendas_(ss, 60000);
+  eff.set(ligne, cM + 1, 'cyril.test@gmail'); synchro();
   assert.strictEqual(G.apiAccueil(BOSSET).agendaGoogle, 'cyril.test@gmail.com');
-  // case vidée : désinscrit, ses gardes retirées
-  eff.set(ligne, cM + 1, ''); G.invaliderCache_(); G.synchroAgendas_(ss, 60000);
+  eff.set(ligne, cM + 1, 'cyril.test@gmail.com');
+  // case décochée : désinscrit, ses gardes retirées, l'adresse reste
+  eff.set(ligne, cA + 1, false); synchro();
   assert(!G.apiAccueil(BOSSET).agendaGoogle);
   assert(!cal.actifs().some(e => e.o.guests === 'cyril.test@gmail.com' && e.getTag('k')));
-  // adresse refusée tapée à la main : effacée
-  eff.set(ligne, cM + 1, 'christophe.faute@gmail.com'); G.invaliderCache_(); G.synchroAgendas_(ss, 60000);
+  assert.strictEqual(eff.v[ligne - 1][cM], 'cyril.test@gmail.com');
+  // adresse refusée + case cochée : effacée, case décochée
+  eff.set(ligne, cM + 1, 'christophe.faute@gmail.com'); eff.set(ligne, cA + 1, true); synchro();
   assert(!G.apiAccueil(BOSSET).agendaGoogle);
-  assert.strictEqual(eff.v[ligne - 1][cM], '');
-  // l'appli et la colonne restent d'accord
+  assert.strictEqual(eff.v[ligne - 1][cM], ''); assert.strictEqual(eff.v[ligne - 1][cA], false);
+  // l'appli et l'effectif restent d'accord
   G.apiActiverAgendaGoogle(BOSSET, 'cyril.bis@gmail.com');
-  assert.strictEqual(eff.v[ligne - 1][cM], 'cyril.bis@gmail.com');
-  const r = G.synchroAgendas_(ss, 60000);
+  assert.strictEqual(eff.v[ligne - 1][cM], 'cyril.bis@gmail.com'); assert.strictEqual(eff.v[ligne - 1][cA], true);
+  synchro();
   assert.strictEqual(G.apiAccueil(BOSSET).agendaGoogle, 'cyril.bis@gmail.com');
   G.apiDesactiverAgendaGoogle(BOSSET);
-  assert.strictEqual(eff.v[ligne - 1][cM], '');
+  assert.strictEqual(eff.v[ligne - 1][cA], false);
+});
+
+test('Prévenus des absences : des noms, adresse prise dans Effectif › Mail', () => {
+  const eff = ss.getSheetByName('Effectif'), h = eff.v.findIndex(r => r.includes('Nom'));
+  const cM = eff.v[h].indexOf('Mail'), cN = eff.v[h].indexOf('Nom');
+  const mettre = (nom, m) => eff.set(eff.v.findIndex(r => r[cN] === nom) + 1, cM + 1, m);
+  mettre('BONNEFOY Benoît', 'benoit.test@gmail.com');
+  mettre('SAGUEZ Kevin', 'kevin.test@gmail.com');
+  G.invaliderCache_();
+  // noms (complet ou début unique), adresse directe acceptée, nom inconnu refusé
+  assert.throws(() => G.apiEnregistrerReglages(KEV, '1', { notifications: 'BONNEFOY Benoît, INCONNU Zorro', p1: {} }), /pas dans l'effectif/);
+  G.apiEnregistrerReglages(KEV, '1', { notifications: 'Bonnefoy Benoit; PATRU, externe@caserne.fr', p1: {}, chef: 'SAGUEZ Kevin', adjoint: 'BONNEFOY Benoît', active: true,
+    stagiaireDefaut: G.lireDonnees(ss).gardes['1'].stagiaireDefaut });
+  while (G.__declencheurs.includes('repriseRecalcul')) G.repriseRecalcul();
+  G.invaliderCache_();
+  const d = G.lireDonnees(ss), g1 = d.gardes['1'];
+  assert.strictEqual(ss.getSheetByName('Gardes').v[g1.ligne - 1][11], 'BONNEFOY Benoît, PATRU Marion, externe@caserne.fr');
+  assert.strictEqual(JSON.stringify(g1.notifications), '["benoit.test@gmail.com","externe@caserne.fr"]');
+  assert.strictEqual(JSON.stringify(g1.sansMail), '["PATRU Marion"]');
+  // super admin : sans adresse dans Paramètres, on prend Effectif › Mail
+  const par = ss.getSheetByName('Paramètres'), lp = par.v.findIndex(x => x[0] === 'E-mail du super admin');
+  const avant = par.v[lp][1];
+  par.v[lp][1] = ''; G.invaliderCache_();
+  assert.strictEqual(G.lireDonnees(ss).emailSuperAdmin, 'kevin.test@gmail.com');
+  par.v[lp][1] = avant; G.invaliderCache_();
+  // une absence prévient bien l'adresse de l'effectif
+  const n0 = G.__mails.length;
+  const gk = G.apiGardesADeclarer(KEV, false)[0];
+  G.apiDeclarer(KEV, { id: gk.id, remplacant: '' });
+  const m = G.__mails.slice(n0).find(x => /benoit\.test@gmail\.com/.test(x.to));
+  assert(m, 'mail envoyé à Benoît via l\'effectif : ' + JSON.stringify(G.__mails.slice(n0).map(x => x.to)));
 });
 
 console.log('\n' + ok + ' tests OK · ' + G.__mails.length + ' e-mails simulés');

@@ -907,7 +907,8 @@
     var r = q.reglages, T = ['T1', 'T2', 'T3'];
     var tous = q.candidatsTrinome.map(function (c) { return c.nom; });
     var h = '<label class="champ">Stagiaire par défaut (sur toutes les gardes)<select id="r_stag">' + options(q.stagiaires, r.stagiaireDefaut, 'Aucun') + '</select></label>' +
-      '<label class="champ">E-mails prévenus des absences<textarea id="r_mails" placeholder="prenom.nom@gmail.com, …">' + esc(r.notifications) + '</textarea></label>' +
+      '<label class="champ">Prévenus des absences (noms, séparés par des virgules)<textarea id="r_mails" placeholder="BONNEFOY Benoît, PATRU Marion…">' + esc(r.notifications) + '</textarea></label>' +
+      ((r.sansMail || []).length ? '<div class="avert" style="margin:-4px 0 10px">Sans adresse dans l\'effectif (ne reçoit rien) : ' + esc(r.sansMail.join(', ')) + '</div>' : '') +
       '<div class="etiquette">Astreinte 1 (AST1) en semaine</div>' +
       (r.ast1Confirme ? '' : '<div class="avert" style="margin-bottom:8px">À confirmer : indique quel trinôme fait l\'AST1 chaque soir de semaine, puis enregistre.</div>') +
       '<div class="carte" style="display:flex;flex-direction:column;gap:10px">' +

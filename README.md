@@ -67,6 +67,15 @@ L'agenda de synchro est masqué automatiquement chez le propriétaire (il contie
 révocable : il ne donne jamais accès à l'appli. Le lien personnel `?id=…&agenda=1` ne doit pas être partagé
 (il contient le code de l'appli).
 
+## Adresses e-mail : une seule source, Effectif › Mail
+
+- **Effectif › Mail** : l'adresse de chacun (carnet du centre). L'appli l'écrit quand un agent donne son Gmail.
+- **Effectif › Agenda Google** (case) : cochée = ses gardes arrivent dans son Google Agenda. Décochée = désinscrit
+  (l'adresse reste). Modifier ces deux colonnes ne relance que la synchro, pas le recalcul du planning.
+- **Gardes › Prévenus des absences** : des **noms** de l'effectif (« BONNEFOY Benoît, PATRU Marion »), adresse prise
+  dans Effectif › Mail. Une adresse directe reste acceptée (boîte partagée…). Dans l'appli, un nom sans adresse est signalé.
+- **Paramètres › E-mail du super admin** : vide = l'adresse du super admin dans Effectif › Mail.
+
 ## Qui voit quoi
 
 - **Tableur principal** : super admin(s) uniquement (toutes les gardes).

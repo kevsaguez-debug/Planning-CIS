@@ -894,7 +894,7 @@ function apiEquipe(jeton, garde) {
   }
   if (garde === 'HG') return out;
   const G = d.gardes[garde];
-  out.reglages = { active: G.active, chef: G.chef, adjoint: G.adjoint, stagiaireDefaut: G.stagiaireDefaut, notifications: G.notifications.join(', '),
+  out.reglages = { active: G.active, chef: G.chef, adjoint: G.adjoint, stagiaireDefaut: G.stagiaireDefaut, notifications: G.prevenus.join(', '), sansMail: G.sansMail,
     noms: nomsTrinomes_(d, garde),
     ast1Confirme: !!PropertiesService.getScriptProperties().getProperty('AST1_OK_' + garde),
     p1: { mardi: 'T' + (G.p1Fixe[2] + 1), mercredi: 'T' + (G.p1Fixe[3] + 1), jeudi: 'T' + (G.p1Fixe[4] + 1), lundi: 'T' + (G.p1Lundi + 1), weekend: 'T' + (G.p1Weekend + 1) } };
@@ -1263,8 +1263,15 @@ function apiEnregistrerReglages(jeton, garde, data) {
   };
   if (!G.ligne) throw new Error('Ligne de la garde ' + garde + ' absente de l\'onglet Gardes.');
   ecrire(6, 'Stagiaire par défaut', G.stagiaireDefaut, data.stagiaireDefaut || '');
-  const mails = String(data.notifications || '').split(/[\s,;]+/).filter(function (x) { return /@/.test(x); }).join(', ');
-  ecrire(12, 'E-mails', G.notifications.join(', '), mails);
+  // Prévenus des absences : des noms de l'effectif (leur adresse est dans Effectif › Mail), ou des adresses
+  const prevenus = [];
+  String(data.notifications || '').split(/\s*[,;\n]\s*/).map(nettoyer).filter(String).forEach(function (x) {
+    if (/@/.test(x)) { if (!EMAIL_RE.test(x)) throw new Error('Adresse e-mail invalide : ' + x); prevenus.push(x.toLowerCase()); return; }
+    const p = personneParNom(ctx.d, x);
+    if (!p) throw new Error('« ' + x + ' » n\'est pas dans l\'effectif. Écris le nom complet (ex. BONNEFOY Benoît).');
+    if (prevenus.indexOf(p.nom) < 0) prevenus.push(p.nom);
+  });
+  ecrire(12, 'Prévenus des absences', G.prevenus.join(', '), prevenus.join(', '));
   const p1 = data.p1 || {};
   if (p1.mardi && (p1.mardi === p1.mercredi || p1.mardi === p1.jeudi || p1.mercredi === p1.jeudi)) {
     throw new Error('Mardi, mercredi et jeudi : il faut trois trinômes différents en AST1.');
@@ -1389,7 +1396,7 @@ function apiActiverAgendaGoogle(jeton, email) {
   a[k] = a[k] || { nom: ctx.nom, depuis: ctx.aujourdhui };
   a[k].email = email;
   enregistrerAbonnes_(a);
-  ecrireMailEffectif_(ctx.ss, ctx.nom, email);
+  ecrireEffectif_(ctx.ss, ctx.nom, { Mail: email, 'Agenda Google': true });
   programmerSynchro_();
   return { ok: true, email: email };
 }
@@ -1399,57 +1406,69 @@ function apiDesactiverAgendaGoogle(jeton) {
   const a = abonnesAgenda_(), k = cleNom(ctx.nom);
   if (a[k]) { delete a[k].email; if (!a[k].proche) delete a[k]; }
   enregistrerAbonnes_(a);
-  ecrireMailEffectif_(ctx.ss, ctx.nom, '');
+  ecrireEffectif_(ctx.ss, ctx.nom, { 'Agenda Google': false }); // l'adresse reste dans l'effectif (notifications)
   programmerSynchro_(); // ses gardes à venir sont retirées de son agenda
   return { ok: true };
 }
 
 /**
- * Recopie l'adresse Google d'un agent dans la colonne « Mail » de l'onglet Effectif (créée au besoin, en fin de tableau).
- * Sens unique : c'est l'appli qui la tient à jour (inscription, désinscription, adresse refusée).
- * L'adresse d'un proche n'y est jamais écrite.
+ * Écrit dans l'onglet Effectif, sur la ligne d'un agent : { Mail: adresse, 'Agenda Google': true/false }.
+ * Les colonnes sont créées au besoin en fin de tableau (Mail = carnet d'adresses du centre ;
+ * Agenda Google = case à cocher : ses gardes arrivent dans son Google Agenda). L'adresse d'un proche n'y est jamais écrite.
  */
-function ecrireMailEffectif_(ss, nom, email) {
+function ecrireEffectif_(ss, nom, valeurs) {
   try {
     const sh = feuille(ss, ONGLET.EFFECTIF);
     if (!sh) return;
-    const v = sh.getDataRange().getValues();
+    let v = sh.getDataRange().getValues();
     let h = 0;
     while (h < v.length && v[h].map(function (x) { return String(x).trim(); }).indexOf('Nom') < 0) h++;
     if (h >= v.length) return;
-    const ent = v[h].map(function (x) { return String(x).trim(); });
-    const cNom = ent.indexOf('Nom');
-    let c = ent.indexOf('Mail');
-    if (c < 0) {
+    const entete = function () { return v[h].map(function (x) { return String(x).trim(); }); };
+    const cNom = entete().indexOf('Nom');
+    const colonne = function (titre) {
+      let ent = entete(), c = ent.indexOf(titre);
+      if (c >= 0) return c;
       let der = ent.length - 1;
       while (der > 0 && !ent[der]) der--;
       c = der + 1;
       if (c + 1 > sh.getMaxColumns()) sh.insertColumnsAfter(sh.getMaxColumns(), 1);
-      sh.getRange(h + 1, c + 1).setValue('Mail');
+      sh.getRange(h + 1, c + 1).setValue(titre);
       try { sh.getRange(h + 1, der + 1).copyTo(sh.getRange(h + 1, c + 1), SpreadsheetApp.CopyPasteType.PASTE_FORMAT, false); } catch (e) {}
-      try { sh.setColumnWidth(c + 1, 220); } catch (e) {}
-    }
+      try { sh.setColumnWidth(c + 1, titre === 'Mail' ? 220 : 110); } catch (e) {}
+      if (titre === COL_AGENDA && v.length > h + 1) {
+        try { sh.getRange(h + 2, c + 1, v.length - h - 1, 1).insertCheckboxes(); } catch (e) {}
+      }
+      v = sh.getDataRange().getValues();
+      while (v[h].length <= c) v[h].push('');
+      return c;
+    };
+    const cols = {};
+    ['Mail', COL_AGENDA].forEach(function (t) { if (t in valeurs) cols[t] = colonne(t); });
     for (let i = h + 1; i < v.length; i++) {
-      if (cleNom(nettoyer(v[i][cNom])) === cleNom(nom)) { sh.getRange(i + 1, c + 1).setValue(email || ''); break; }
+      if (cleNom(nettoyer(v[i][cNom])) !== cleNom(nom)) continue;
+      Object.keys(cols).forEach(function (t) { sh.getRange(i + 1, cols[t] + 1).setValue(t === COL_AGENDA ? !!valeurs[t] : (valeurs[t] || '')); });
+      break;
     }
     invaliderCache_();
-  } catch (e) { console.error('Mail dans Effectif : ' + e); }
+  } catch (e) { console.error('Écriture dans Effectif : ' + e); }
 }
 
 /**
- * Colonne Mail de l'effectif → inscriptions : une adresse tapée à la main inscrit l'agent, une case vidée le désinscrit.
- * (L'appli écrit la colonne à chaque inscription : les deux restent d'accord.) Adresse mal formée : ignorée ;
- * adresse refusée par Google : effacée.
+ * Effectif → inscriptions Google Agenda : case « Agenda Google » cochée + adresse dans Mail = inscrit ;
+ * case décochée (ou adresse vidée) = désinscrit. L'appli écrit les deux colonnes : elles restent d'accord.
+ * Adresse mal formée : ignorée ; adresse refusée par Google : effacée et case décochée.
  */
 function reprendreMailsEffectif_(ss, d, abonnes) {
   const refusees = adressesRefusees_(), auj = Utilities.formatDate(new Date(), d.tz, 'yyyy-MM-dd');
   let change = false;
   Object.keys(d.personnes).forEach(function (k) {
-    const p = d.personnes[k], m = p.mail, a = abonnes[k], actuel = (a && a.email) || '';
-    if (m === actuel) return;
-    if (m && refusees.indexOf(m) >= 0) { ecrireMailEffectif_(ss, p.nom, actuel); return; }
-    if (m && (!/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/.test(m) || (a && a.proche === m))) return;
-    if (m) { abonnes[k] = a || { nom: p.nom, depuis: auj }; abonnes[k].email = m; }
+    const p = d.personnes[k], a = abonnes[k], actuel = (a && a.email) || '';
+    let voulu = p.agenda ? p.mail : '';
+    if (voulu && refusees.indexOf(voulu) >= 0) { ecrireEffectif_(ss, p.nom, { Mail: '', 'Agenda Google': false }); voulu = ''; }
+    if (voulu === actuel) return;
+    if (voulu && (!EMAIL_RE.test(voulu) || (a && a.proche === voulu))) return;
+    if (voulu) { abonnes[k] = a || { nom: p.nom, depuis: auj }; abonnes[k].email = voulu; }
     else { delete a.email; if (!a.proche) delete abonnes[k]; }
     change = true;
   });
@@ -1487,7 +1506,7 @@ function retirerAdresseAgenda_(email) {
   if (r.indexOf(email) < 0) { r.push(email); props.setProperty(PROP_REFUSEES, JSON.stringify(r)); }
   const a = abonnesAgenda_(), noms = [];
   Object.keys(a).forEach(function (k) {
-    if (a[k].email === email) { delete a[k].email; noms.push(a[k].nom); ecrireMailEffectif_(classeur_(), a[k].nom, ''); }
+    if (a[k].email === email) { delete a[k].email; noms.push(a[k].nom); ecrireEffectif_(classeur_(), a[k].nom, { Mail: '', 'Agenda Google': false }); }
     if (a[k].proche === email) { delete a[k].proche; noms.push(a[k].nom + ' (proche)'); }
     if (!a[k].email && !a[k].proche) delete a[k];
   });
@@ -1657,11 +1676,16 @@ function synchroAgendas_(ss, budget) {
     const abonnes = abonnesAgenda_();
     const props = PropertiesService.getScriptProperties();
     if (props.getProperty('MAILS_EFFECTIF') !== '1') { // inscrits d'avant la colonne Mail
-      Object.keys(abonnes).forEach(function (k) { if (abonnes[k].email) ecrireMailEffectif_(ss, abonnes[k].nom, abonnes[k].email); });
+      Object.keys(abonnes).forEach(function (k) { if (abonnes[k].email) ecrireEffectif_(ss, abonnes[k].nom, { Mail: abonnes[k].email }); });
       props.setProperty('MAILS_EFFECTIF', '1');
     }
-    const d = lireDonnees(ss);
-    if (d.colEffectif['Mail']) reprendreMailsEffectif_(ss, d, abonnes);
+    let d = lireDonnees(ss);
+    if (!d.colEffectif[COL_AGENDA]) { // création de la case « Agenda Google » : cochée pour les inscrits actuels
+      Object.keys(abonnes).forEach(function (k) { if (abonnes[k].email) ecrireEffectif_(ss, abonnes[k].nom, { Mail: abonnes[k].email, 'Agenda Google': true }); });
+      ecrireEffectif_(ss, '', { 'Agenda Google': false }); // crée la colonne même sans inscrit
+      d = lireDonnees(ss);
+    }
+    if (d.colEffectif['Mail'] && d.colEffectif[COL_AGENDA]) reprendreMailsEffectif_(ss, d, abonnes);
     const cal = agendaSynchro_(ss, Object.keys(abonnes).length > 0);
     if (!cal) return { abonnes: 0, crees: 0, supprimes: 0, reste: 0 };
     const planning = construirePlanning(d);

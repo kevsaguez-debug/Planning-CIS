@@ -108,7 +108,7 @@ const ENTETE_REMP = ['Date', 'Garde', 'Créneau', 'Absent', 'Remplacé par', 'D�
 const COL_REMP = { date: 1, garde: 2, creneau: 3, absent: 4, remplacant: 5, debut: 6, fin: 7, commentaire: 8, verif: 9, par: 10, validation: 11 };
 const ENTETE_EFFECTIF = ['Garde', 'Grade', 'Nom', 'Permis', 'Fonction', 'Stagiaire'].concat(ORDRE_CASES).concat(['Remarque']);
 const ENTETE_GARDES = ['Garde', 'Active', 'Couleur', 'Chef de garde', 'Adjoint', 'Stagiaire par défaut',
-  'AST1 le mardi', 'AST1 le mercredi', 'AST1 le jeudi', 'AST1 du 1er lundi\n(puis tourne)', 'AST1 du 1er week-end\n(puis tourne)', 'Notifications e-mail', 'Planning jusqu\'au', 'Tableur de la garde'];
+  'AST1 le mardi', 'AST1 le mercredi', 'AST1 le jeudi', 'AST1 du 1er lundi\n(puis tourne)', 'AST1 du 1er week-end\n(puis tourne)', 'Prévenus des absences\n(noms de l\'effectif)', 'Planning jusqu\'au', 'Tableur de la garde'];
 const ENTETE_TRI = ['Garde', 'À partir du', 'Trinôme', 'Nom affiché', 'Membre 1 (chef d\'agrès)', 'Membre 2', 'Membre 3'];
 const ENTETE_INDISPO = ['Agent', 'Garde', 'Du', 'Au', 'Saisi par', 'Saisi le'];
 const ENTETE_MVT = ['Date d\'effet', 'Agent', 'Changement', 'Nouvelle valeur', 'Saisi par', 'Saisi le', 'Appliqué le'];
@@ -256,9 +256,10 @@ function surModification(e) {
   if (nom === ONGLET.EFFECTIF && e.range.getNumColumns() === 1) {
     const haut = sh.getRange(1, 1, Math.min(5, sh.getLastRow()), sh.getLastColumn()).getValues();
     const ent = haut.filter(function (r) { return r.map(function (x) { return String(x).trim(); }).indexOf('Nom') >= 0; })[0] || [];
-    if (ent.map(function (x) { return String(x).trim(); }).indexOf('Mail') + 1 === e.range.getColumn()) {
+    const entT = ent.map(function (x) { return String(x).trim(); });
+    if ([entT.indexOf('Mail') + 1, entT.indexOf(COL_AGENDA) + 1].indexOf(e.range.getColumn()) >= 0) {
       programmerSynchro_();
-      ss.toast('Adresse notée : Google Agenda mis à jour d\'ici une minute.', '📅 Google Agenda', 6);
+      ss.toast('Noté : Google Agenda mis à jour d\'ici une minute.', '📅 Google Agenda', 6);
       return;
     }
   }
@@ -680,8 +681,8 @@ function lireDonnees(ss, depuisCache) {
   // Un ou plusieurs super admins (noms séparés par des virgules), idem pour leurs e-mails
   d.superAdmins = String(val('Super admin') || '').split(/\s*[,;\n]\s*/).map(nettoyer).filter(String);
   d.superAdmin = d.superAdmins[0] || '';
+  // vide = l'adresse des super admins dans Effectif › Mail (complété plus bas)
   d.emailsSuperAdmin = String(val('E-mail du super admin') || '').split(/[\s,;]+/).filter(function (x) { return /@/.test(x); });
-  d.emailSuperAdmin = d.emailsSuperAdmin.join(',');
   d.copieSuperAdmin = /^(oui|true|vrai|x)$/i.test(val('Copie de toutes les notifications au super admin'));
   d.urlAppli = val('Adresse de l\'appli');
   d.urlAccueil = val('Adresse de la page d\'accueil');
@@ -699,14 +700,15 @@ function lireDonnees(ss, depuisCache) {
       couleur: /^#[0-9a-f]{6}$/i.test(String(g[i][2]).trim()) ? String(g[i][2]).trim() : COULEURS_GARDE[id],
       chef: nettoyer(g[i][3]), adjoint: nettoyer(g[i][4]), stagiaireDefaut: nettoyer(g[i][5]),
       p1Fixe: { 2: t(g[i][6], 1), 3: t(g[i][7], 2), 4: t(g[i][8], 0) }, p1Lundi: t(g[i][9], 0), p1Weekend: t(g[i][10], 0),
-      notifications: String(g[i][11] || '').split(/[\s,;]+/).filter(function (x) { return /@/.test(x); }),
+      // noms de l'effectif (adresse prise dans Effectif › Mail) ou adresses e-mail
+      prevenus: String(g[i][11] || '').split(/\s*[,;\n]\s*/).map(nettoyer).filter(String), notifications: [],
       jusquau: cleDate(g[i][12], tz) || '', // vide = toute l'année
       fichier: idFichier_(g[i][13]), // tableur de la garde (lecture seule), créé par le menu
     };
   }
   GARDES_IDS.forEach(function (id) {
     if (!d.gardes[id]) d.gardes[id] = { id: id, active: false, couleur: COULEURS_GARDE[id], chef: '', adjoint: '', stagiaireDefaut: '',
-      p1Fixe: { 2: 1, 3: 2, 4: 0 }, p1Lundi: 0, p1Weekend: 0, notifications: [] };
+      p1Fixe: { 2: 1, 3: 2, 4: 0 }, p1Lundi: 0, p1Weekend: 0, prevenus: [], notifications: [] };
   });
 
   // Trinômes (versions datées : une version s'applique à partir de sa date)
@@ -734,7 +736,7 @@ function lireDonnees(ss, depuisCache) {
   d.colEffectif = {};
   ent.forEach(function (n, j) { if (n) d.colEffectif[n] = j + 1; });
   const cNom = col('Nom'), cGarde = col('Garde') >= 0 ? col('Garde') : col('Équipe');
-  const cPermis = col('Permis'), cFonc = col('Fonction'), cStag = col('Stagiaire'), cGrade = col('Grade'), cRem = col('Remarque'), cMail = col('Mail');
+  const cPermis = col('Permis'), cFonc = col('Fonction'), cStag = col('Stagiaire'), cGrade = col('Grade'), cRem = col('Remarque'), cMail = col('Mail'), cAgenda = col(COL_AGENDA);
   d.personnes = {};
   for (let i = h + 1; i < e.length; i++) {
     const nom = nettoyer(e[i][cNom]);
@@ -751,9 +753,24 @@ function lireDonnees(ss, depuisCache) {
       comps: fermeture(comps), renseigne: renseigne, ligne: i + 1, remarque: cRem >= 0 ? nettoyer(e[i][cRem]) : '',
       stagiaire: cStag >= 0 && e[i][cStag] === true,
       mail: cMail >= 0 ? String(e[i][cMail] || '').trim().toLowerCase() : '',
+      agenda: cAgenda >= 0 && e[i][cAgenda] === true,
       disponible: !/^(parti|en disponibilit)/i.test(garde),
     };
   }
+
+  // Adresses : une seule source, Effectif › Mail
+  GARDES_IDS.forEach(function (id) {
+    const G = d.gardes[id];
+    G.sansMail = [];
+    G.prevenus.forEach(function (x) {
+      let m = '';
+      if (/@/.test(x)) m = x.toLowerCase();
+      else { const p = personneParNom(d, x); m = p && EMAIL_RE.test(p.mail) ? p.mail : ''; if (!m) G.sansMail.push(x); }
+      if (m && G.notifications.indexOf(m) < 0) G.notifications.push(m);
+    });
+  });
+  if (!d.emailsSuperAdmin.length) d.superAdmins.forEach(function (n) { const p = personneParNom(d, n); if (p && EMAIL_RE.test(p.mail)) d.emailsSuperAdmin.push(p.mail); });
+  d.emailSuperAdmin = d.emailsSuperAdmin.join(',');
 
   // Calendrier : Date | Garde | Jour | Férié | Note
   const c = b.cal;
@@ -1663,6 +1680,18 @@ function feuille(ss, nom) {
   return sh;
 }
 function nettoyer(x) { return String(x === null || x === undefined ? '' : x).replace(/\s+/g, ' ').trim(); }
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i;
+const COL_AGENDA = 'Agenda Google';
+
+/** Personne de l'effectif d'après son nom complet (ou le début du nom s'il n'y a qu'une personne qui correspond). */
+function personneParNom(d, x) {
+  const k = cleNom(x);
+  if (!k) return null;
+  if (d.personnes[k]) return d.personnes[k];
+  const c = Object.keys(d.personnes).filter(function (n) { return n.indexOf(k + ' ') === 0 || n === k; });
+  return c.length === 1 ? d.personnes[c[0]] : null;
+}
+
 function cleNom(n) { return nettoyer(n).toUpperCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/-/g, ' '); }
 function pad2(n) { return (n < 10 ? '0' : '') + n; }
 function grille(r, c, v) { const g = []; for (let i = 0; i < r; i++) { const l = []; for (let j = 0; j < c; j++) l.push(v); g.push(l); } return g; }
