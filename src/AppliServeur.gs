@@ -720,7 +720,15 @@ function apiProposerRenfort(jeton, id, pour) {
     ]]);
     demanderRecalcul_([g.cle.slice(0, 7)].concat(g.creneaux.map(function (c) { return c.mois; })), true);
     const quand = JOURS_COURTS[jourSemaine(g.cle)].toLowerCase() + ' ' + g.cle.slice(8, 10) + '/' + g.cle.slice(5, 7) + ' · ' + g.nature.toLowerCase() + ' ' + hh(g.debut) + ' – ' + hh(g.fin);
-    if (parChef) journaliser(ctx.ss, ctx.nom, g.garde, nom, 'Renfort ajouté : ' + quand);
+    if (parChef) {
+      journaliser(ctx.ss, ctx.nom, g.garde, nom, 'Renfort ajouté : ' + quand);
+      const libre = g.creneaux.map(function (c) { return placesLibres_(c)[0]; }).filter(Boolean)[0]; // place prise (planning d'avant l'ajout)
+      const role = libre ? libre.role : '';
+      const lib = role ? role.replace('AST', 'AST ').replace('POSTE', 'garde postée') : '';
+      if (cleNom(nom) !== cleNom(ctx.nom)) notifierAgent_(ctx, nom, '[Garde ' + g.garde + '] Tu es ' + phraseRenfort_(lib) + ' le ' + quand,
+        '<p>' + echapper_(nomCourt(ctx.nom)) + ' t\'a ajouté en renfort : tu es <b>' + echapper_(phraseRenfort_(lib)) + '</b> sur la garde ' + g.garde + ', le <b>' + echapper_(quand) + '</b>.</p>' +
+        '<p>Un empêchement ? Préviens ' + echapper_(nomCourt(ctx.nom)) + '.</p>');
+    }
     else notifier_(ctx, g.garde, '[Garde ' + g.garde + '] Renfort proposé : ' + nomCourt(nom) + ' · ' + quand + ' (à valider)',
       '<p><b>' + echapper_(nom) + '</b> (' + echapper_(personneInfo_(ctx.d, nom)) + ') se propose en renfort sur la place libre du <b>' + echapper_(quand) + '</b>.</p>' +
       '<p>Compétences : ' + echapper_(resumeComps_(p)) + '</p><p>Pour valider ou refuser : appli → Tableau de bord.</p>');
@@ -740,6 +748,17 @@ function apiValiderRenfort(jeton, ligne, accepter) {
     if (!r) throw new Error('Cette proposition n\'existe plus, recharge la page.');
     exigerGestion_(ctx, r.garde);
     feuille(ctx.ss, ONGLET.REMP).getRange(ligne, COL_REMP.validation).setValue(accepter ? 'Validé' : 'Refusé');
+    { // l'agent est prévenu (s'il a une adresse dans l'effectif)
+      const m = (r.statut || []).join(' ').match(/renfort proposé \(([^)]+)\)/);
+      const quand = JOURS[jourSemaine(r.cle)] + ' ' + r.cle.split('-').reverse().join('/') + ' · ' + (LIB_TYPE[r.creneau] || r.creneau || '').toLowerCase() +
+        (r.debut !== undefined ? ' ' + hh(r.debut) + ' – ' + hh(r.fin) : '');
+      notifierAgent_(ctx, r.remplacant, accepter
+        ? '[Garde ' + r.garde + '] Renfort validé : tu es ' + phraseRenfort_(m ? m[1] : '') + ' le ' + quand
+        : '[Garde ' + r.garde + '] Renfort non retenu · ' + quand,
+        accepter
+          ? '<p>' + echapper_(nomCourt(ctx.nom)) + ' a validé ton renfort : tu es <b>' + echapper_(phraseRenfort_(m ? m[1] : '')) + '</b> sur la garde ' + r.garde + ', le <b>' + echapper_(quand) + '</b>.</p>'
+          : '<p>' + echapper_(nomCourt(ctx.nom)) + ' n\'a pas retenu ta proposition de renfort sur la garde ' + r.garde + ' (' + echapper_(quand) + '). Merci quand même !</p>');
+    }
     journaliser(ctx.ss, ctx.nom, r.garde, r.remplacant, 'Renfort ' + (accepter ? 'validé' : 'refusé') + ' : ' + libelleDate(r.cle, '', r.garde) + ' · ' + (LIB_TYPE[r.creneau] || ''));
     demanderRecalcul_([r.cle.slice(0, 7), ajouterJours(r.cle, 2).slice(0, 7)], true);
     return { ok: true };
@@ -1316,6 +1335,23 @@ function notifier_(ctx, garde, sujet, html) {
     // Pas de lien vers le tableur (il contient toutes les gardes) : le détail est dans l'appli
     MailApp.sendEmail({ to: to.join(','), subject: sujet, htmlBody: html + '<p style="color:#777">Détail dans l\'appli, avec ton lien personnel.</p>', name: 'Planning Garde ' + garde });
   } catch (e) { console.error('E-mail non envoyé : ' + e); }
+}
+
+/** Mail à un agent (adresse dans Effectif › Mail). Sans adresse : rien. */
+function notifierAgent_(ctx, nom, sujet, html) {
+  const p = personneParNom(ctx.d, nom);
+  if (!p || !EMAIL_RE.test(p.mail || '')) return false;
+  try {
+    MailApp.sendEmail({ to: p.mail, subject: sujet, htmlBody: html + '<p style="color:#777">Détail dans l\'appli, avec ton lien personnel.</p>', name: 'Planning ' + ctx.d.centre });
+    return true;
+  } catch (e) { console.error('E-mail non envoyé : ' + e); return false; }
+}
+
+/** « d'astreinte (AST 3) », « de garde (postée en caserne) »… d'après le rôle d'un renfort. */
+function phraseRenfort_(lib) {
+  if (/^AST/.test(lib || '')) return 'd\'astreinte (' + lib + ')';
+  if (/post/i.test(lib || '')) return 'de garde (postée en caserne)';
+  return 'en renfort (en plus de l\'équipe)';
 }
 
 function notifierAdmin_(ctx, sujet, html) {

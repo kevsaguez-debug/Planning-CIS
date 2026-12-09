@@ -318,6 +318,7 @@ test('deux super admins possibles', () => {
 });
 
 test('renforts : je me propose, le chef valide, la garde passe à 9', () => {
+  G.ecrireEffectif_(ss, 'LAMIRAL Frédéric', { Mail: 'frederic.test@gmail.com' });
   const avantMails = G.__mails.length;
   const r = G.apiRenforts(LAMIRAL);
   assert(r.peut);
@@ -338,7 +339,10 @@ test('renforts : je me propose, le chef valide, la garde passe à 9', () => {
   assert(prop);
   assert(G.apiAccueil(ERIC).nbAValider >= 1);
   assert.throws(() => G.apiValiderRenfort(BEN, prop.ligne, true), /Réservé/);
+  const nMails = G.__mails.length;
   G.apiValiderRenfort(ERIC, prop.ligne, true);
+  { const m = G.__mails.slice(nMails).find(x => x.to === 'frederic.test@gmail.com');
+    assert(m && /Renfort validé : tu es d'astreinte \(AST \d\) le /.test(m.subject), 'l\'agent est prévenu : ' + (m && m.subject)); }
   crs().forEach(c => {
     const pos = c.positions.find(x => x.renfort);
     assert(pos && pos.segments[0].nom === 'LAMIRAL Frédéric', 'renfort sur la place libre');
@@ -355,8 +359,12 @@ test('renforts : je me propose, le chef valide, la garde passe à 9', () => {
   const b2 = rg.besoinsGarde.find(x => x.id !== b.id);
   const cands = G.apiCandidatsRenfort(ERIC, b2.id);
   assert(cands.length > 5 && !cands.some(x => /^ISP/.test(x.info)));
+  G.ecrireEffectif_(ss, cands[0].nom, { Mail: 'ajoute.test@gmail.com' });
+  const nM2 = G.__mails.length;
   const ajout = G.apiProposerRenfort(ERIC, b2.id, cands[0].nom);
   assert(ajout.valide);
+  { const m = G.__mails.slice(nM2).find(x => x.to === 'ajoute.test@gmail.com');
+    assert(m && /Tu es (d'astreinte \(AST \d\)|de garde) le /.test(m.subject), 'ajouté par le chef : prévenu · ' + (m && m.subject)); }
   assert.throws(() => G.apiProposerRenfort(BOSSET, b2.id, 'PATRU Marion'), /Seuls le chef/);
   // refus, puis retrait de sa proposition
   const b3 = G.apiRenforts(BOSSET).besoins.find(x => x.garde === '2' && x.id !== b.id && x.id !== b2.id);
