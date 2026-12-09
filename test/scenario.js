@@ -846,6 +846,10 @@ test('Effectif : Mail = carnet d\'adresses, case « Agenda Google » = inscripti
   assert(G.__declencheurs.includes('synchroAgendas') && !G.__declencheurs.includes('repriseRecalcul'), G.__declencheurs.join());
   while (G.__declencheurs.includes('synchroAgendas')) G.synchroAgendas();
   assert(!G.apiAccueil(BOSSET).agendaGoogle, 'adresse seule : pas inscrit');
+  // un tri de l'effectif garde chaque adresse sur sa ligne
+  { const v = ss.getSheetByName('Effectif').v, i = v.findIndex(r => r[cN] === 'BOSSET Cyril'); const [l] = v.splice(i, 1); v.splice(1, 0, l); } // dérangé
+  G.trierEffectif(ss);
+  { const v = ss.getSheetByName('Effectif').v; assert.strictEqual(v.find(r => r[cN] === 'BOSSET Cyril')[cM], ' Cyril.Test@Gmail.com '); }
   // case cochée : inscrit
   eff.set(ligne, cA + 1, true);
   G.__declencheurs.length = 0;

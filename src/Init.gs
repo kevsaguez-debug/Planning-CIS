@@ -328,7 +328,8 @@ function trierEffectif(ss) {
   const sh = feuille(ss, ONGLET.EFFECTIF);
   const last = sh.getLastRow();
   if (last < 3) return;
-  const nc = ENTETE_EFFECTIF.length;
+  // toute la largeur : les colonnes ajoutées après coup (Mail, Agenda Google…) suivent leur ligne
+  const nc = Math.max(ENTETE_EFFECTIF.length, sh.getLastColumn());
   const v = sh.getRange(2, 1, last - 1, nc).getValues().filter(function (r) { return nettoyer(r[2]); });
   const ordreG = GARDES_IDS.concat(STATUTS_HORS_GARDE);
   const rangG = function (g) { const i = ordreG.indexOf(gardeDe(g) || nettoyer(g)); return i < 0 ? 99 : i; };
