@@ -817,6 +817,13 @@ test('Google Agenda : adresse refusée par Google retirée et bloquée, sans nou
   G.apiDesactiverAgendaGoogle(BOYAT);
   // menu
   G.retirerAdresseAgendaMenu();
+  // débloquer
+  assert.strictEqual(G.debloquerAdresseAgenda_(' Christophe.Faute@gmail.com'), true);
+  assert.strictEqual(G.debloquerAdresseAgenda_('christophe.faute@gmail.com'), false);
+  G.apiActiverAgendaGoogle(BOYAT, FAUTE);
+  G.apiDesactiverAgendaGoogle(BOYAT);
+  G.debloquerAdresseAgendaMenu();
+  G.retirerAdresseAgenda_(FAUTE); // rebloquée pour la suite
 });
 
 test('Effectif : une adresse tapée dans la colonne Mail inscrit l\'agent, une case vidée le désinscrit', () => {

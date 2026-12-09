@@ -1496,6 +1496,28 @@ function retirerAdresseAgenda_(email) {
   return noms;
 }
 
+/** Retire une adresse de la liste des refusées (bloquée par erreur, ou compte rouvert). */
+function debloquerAdresseAgenda_(email) {
+  email = String(email || '').trim().toLowerCase();
+  const r = adressesRefusees_(), i = r.indexOf(email);
+  if (i < 0) return false;
+  r.splice(i, 1);
+  PropertiesService.getScriptProperties().setProperty(PROP_REFUSEES, JSON.stringify(r));
+  return true;
+}
+
+/** Menu : liste les adresses bloquées et en débloque une. */
+function debloquerAdresseAgendaMenu() {
+  const ui = SpreadsheetApp.getUi();
+  const r = adressesRefusees_();
+  if (!r.length) { ui.alert('📅 Google Agenda', 'Aucune adresse bloquée.', ui.ButtonSet.OK); return; }
+  const rep = ui.prompt('📅 Débloquer une adresse', 'Adresses bloquées :\n' + r.join('\n') + '\n\nColle celle à débloquer :', ui.ButtonSet.OK_CANCEL);
+  if (rep.getSelectedButton() !== ui.Button.OK) return;
+  ui.alert('📅 Google Agenda', debloquerAdresseAgenda_(rep.getResponseText())
+    ? 'Adresse débloquée : l\'agent peut la donner dans l\'appli (ou tu peux la taper dans Effectif › Mail).'
+    : 'Cette adresse n\'était pas bloquée.', ui.ButtonSet.OK);
+}
+
 /** Menu : coller l'adresse qui apparaît dans les « Delivery Status Notification (Failure) ». */
 function retirerAdresseAgendaMenu() {
   const ui = SpreadsheetApp.getUi();
