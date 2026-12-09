@@ -1446,7 +1446,7 @@ function ecrireEffectif_(ss, nom, valeurs) {
     const cols = {};
     ['Mail', COL_AGENDA].forEach(function (t) { if (t in valeurs) cols[t] = colonne(t); });
     for (let i = h + 1; i < v.length; i++) {
-      if (cleNom(nettoyer(v[i][cNom])) !== cleNom(nom)) continue;
+      if (!nom || cleNom(nettoyer(v[i][cNom])) !== cleNom(nom)) continue; // nom vide : création des colonnes seulement
       Object.keys(cols).forEach(function (t) { sh.getRange(i + 1, cols[t] + 1).setValue(t === COL_AGENDA ? !!valeurs[t] : (valeurs[t] || '')); });
       break;
     }
