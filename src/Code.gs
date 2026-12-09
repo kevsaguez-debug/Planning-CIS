@@ -134,6 +134,7 @@ function onOpen() {
     .addItem('📱 Liens personnels de l\'appli', 'afficherLiens')
     .addItem('📱 Régénérer le lien d\'une personne', 'regenererLien')
     .addItem('📅 Google Agenda : synchroniser maintenant', 'synchroAgendasMenu')
+    .addItem('📅 Google Agenda : retirer une adresse refusée', 'retirerAdresseAgendaMenu')
     .addToUi();
 }
 

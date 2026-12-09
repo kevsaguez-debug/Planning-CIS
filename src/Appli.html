@@ -307,6 +307,7 @@
   function procheGoogle(v) {
     v = (v || '').trim();
     if (v && !/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(v)) { alert('Adresse e-mail invalide.'); return; }
+    if (v && !confirm('Vérifie bien l\'adresse :\n\n' + v.toLowerCase() + '\n\nUne seule lettre de travers et rien n\'arrive. C\'est bien elle ?')) return;
     if (v && !/@(gmail|googlemail)\.com$/i.test(v) && !confirm('Ce n\'est pas une adresse Gmail.\n\nÇa ne marche que si ton proche a un compte Google avec cette adresse. Sinon il ne recevra rien : utilise plutôt le lien de partage.\n\nContinuer ?')) return;
     if (!v && !confirm('Arrêter d\'envoyer tes gardes dans l\'agenda de ' + S.accueil.agendaProche + ' ?')) return;
     charge('Enregistrement…');
@@ -324,6 +325,7 @@
   function activerGoogle() {
     var v = (document.getElementById('gmail').value || '').trim();
     if (!/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(v)) { alert('Adresse e-mail invalide.'); return; }
+    if (!confirm('Vérifie bien ton adresse :\n\n' + v.toLowerCase() + '\n\nUne seule lettre de travers et rien n\'arrive. C\'est bien elle ?')) return;
     if (!/@(gmail|googlemail)\.com$/i.test(v) && !confirm('Ce n\'est pas une adresse Gmail.\n\nÇa ne marche que si tu as créé un compte Google avec cette adresse. Sinon tu ne recevras rien : utilise plutôt le lien d\'abonnement plus bas.\n\nContinuer avec cette adresse ?')) return;
     charge('Enregistrement…');
     api('apiActiverAgendaGoogle', [v], function (r) {

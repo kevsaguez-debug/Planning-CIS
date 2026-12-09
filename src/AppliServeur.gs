@@ -1409,7 +1409,48 @@ const PROP_PARTAGES = 'AGENDA_PARTAGES'; // { jeton de partage : clé du nom }
 function adresseValide_(email) {
   email = String(email || '').trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/.test(email)) throw new Error('Adresse e-mail invalide.');
+  if (adressesRefusees_().indexOf(email) >= 0) throw new Error('Google refuse cette adresse (introuvable ou désactivée). Vérifie-la : une lettre en trop ou en moins suffit.');
   return email;
+}
+
+// ---- Adresses refusées par Google (fautes de frappe, comptes fermés) ----
+// Chaque invitation vers une telle adresse revient en « Delivery Status Notification (Failure) » chez le propriétaire.
+// Le menu les retire et les bloque ; on ne touche plus aux invitations déjà faites (les supprimer en renverrait d'autres).
+
+const PROP_REFUSEES = 'AGENDA_ADRESSES_REFUSEES';
+
+function adressesRefusees_() {
+  const p = PropertiesService.getScriptProperties().getProperty(PROP_REFUSEES);
+  return p ? JSON.parse(p) : [];
+}
+
+/** Bloque une adresse et la retire des inscriptions (agent ou proche). Renvoie les noms concernés. */
+function retirerAdresseAgenda_(email) {
+  email = String(email || '').trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/.test(email)) throw new Error('Adresse e-mail invalide.');
+  const props = PropertiesService.getScriptProperties();
+  const r = adressesRefusees_();
+  if (r.indexOf(email) < 0) { r.push(email); props.setProperty(PROP_REFUSEES, JSON.stringify(r)); }
+  const a = abonnesAgenda_(), noms = [];
+  Object.keys(a).forEach(function (k) {
+    if (a[k].email === email) { delete a[k].email; noms.push(a[k].nom); }
+    if (a[k].proche === email) { delete a[k].proche; noms.push(a[k].nom + ' (proche)'); }
+    if (!a[k].email && !a[k].proche) delete a[k];
+  });
+  enregistrerAbonnes_(a);
+  programmerSynchro_();
+  return noms;
+}
+
+/** Menu : coller l'adresse qui apparaît dans les « Delivery Status Notification (Failure) ». */
+function retirerAdresseAgendaMenu() {
+  const ui = SpreadsheetApp.getUi();
+  const rep = ui.prompt('📅 Adresse refusée par Google', 'Colle l\'adresse qui revient en « Delivery Status Notification (Failure) » :', ui.ButtonSet.OK_CANCEL);
+  if (rep.getSelectedButton() !== ui.Button.OK) return;
+  let noms;
+  try { noms = retirerAdresseAgenda_(rep.getResponseText()); } catch (e) { ui.alert('📅 Google Agenda', e.message, ui.ButtonSet.OK); return; }
+  ui.alert('📅 Google Agenda', (noms.length ? 'Adresse retirée pour : ' + noms.join(', ') + '.' : 'Adresse bloquée (aucun inscrit ne l\'utilisait).') +
+    '\n\nPlus aucune invitation ne partira vers elle. L\'agent verra de nouveau le champ dans l\'appli et pourra donner la bonne adresse.', ui.ButtonSet.OK);
 }
 
 /** Google Agenda du proche : email vide = retirer. */
@@ -1583,7 +1624,16 @@ function synchroAgendas_(ss, budget) {
     let crees = 0, supprimes = 0, panne = '';
     const temps = function () { return Date.now() - debut < budget; };
     try {
-      for (let i = 0; i < aSupprimer.length && temps(); i++) { aSupprimer[i].deleteEvent(); supprimes++; }
+      const refusees = adressesRefusees_();
+      const versRefusee = function (ev) {
+        if (!refusees.length) return false;
+        try { return ev.getGuestList().some(function (g) { return refusees.indexOf(String(g.getEmail()).toLowerCase()) >= 0; }); } catch (e) { return false; }
+      };
+      for (let i = 0; i < aSupprimer.length && temps(); i++) {
+        // invitation vers une adresse refusée : on la laisse (masquée) plutôt que de provoquer un nouveau retour d'erreur
+        if (versRefusee(aSupprimer[i])) aSupprimer[i].deleteTag('k'); else aSupprimer[i].deleteEvent();
+        supprimes++;
+      }
       for (let i = 0; i < aCreer.length && temps(); i++) {
         const v = voulu[aCreer[i]];
         const ev = cal.createEvent(v.titre, v.debut, v.fin, { description: v.desc, guests: v.email, sendInvites: false });

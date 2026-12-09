@@ -152,6 +152,7 @@ function agendaFactice(id, nom, ctx) {
       const ev = { titre, debut, fin, o, tags: {}, suppr: false,
         getTitle: () => ev.titre, getStartTime: () => ev.debut, getEndTime: () => ev.fin, getDescription: () => ev.o.description,
         getTag: k => (k in ev.tags ? ev.tags[k] : null), setTag(k, v) { ev.tags[k] = v; return ev; },
+        deleteTag(k) { delete ev.tags[k]; return ev; }, getGuestList: () => String(ev.o.guests || '').split(',').filter(Boolean).map(x => ({ getEmail: () => x })),
         deleteEvent() { ctx.__appelsAgenda++; ev.suppr = true; } };
       evs.push(ev); return ev;
     },

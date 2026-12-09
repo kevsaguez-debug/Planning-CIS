@@ -782,4 +782,31 @@ test('Partage avec un proche : Google Agenda du proche et lien en lecture seule'
   assert(/révoqué/.test(G.doGet({ parameter: { partage: u2.split('partage=')[1] } }).texte));
 });
 
+test('Google Agenda : adresse refusée par Google retirée et bloquée, sans nouveau retour d\'erreur', () => {
+  const FAUTE = 'christophe.faute@gmail.com', BONNE = 'christophe.bon@gmail.com';
+  G.apiActiverAgendaGoogle(BOYAT, FAUTE);
+  const cal = Object.values(G.__agendas)[0];
+  const nb = cal.actifs().filter(e => e.o.guests === FAUTE).length;
+  assert(nb > 10);
+  const noms = G.retirerAdresseAgenda_(' Christophe.Faute@gmail.com ');
+  assert.strictEqual(JSON.stringify(noms), '["BOYAT Fabien"]');
+  while (G.__declencheurs.includes('synchroAgendas')) G.synchroAgendas();
+  // les invitations déjà faites ne sont pas supprimées (pas de nouveau mail d'erreur), juste détachées
+  const restes = cal.actifs().filter(e => e.o.guests === FAUTE);
+  assert.strictEqual(restes.length, nb);
+  assert(restes.every(e => e.getTag('k') === null), 'détachées de la synchro');
+  assert(!G.apiAccueil(BOYAT).agendaGoogle, 'l\'agent revoit le champ');
+  assert.throws(() => G.apiActiverAgendaGoogle(BOYAT, FAUTE), /refuse cette adresse/);
+  assert.throws(() => G.apiProcheAgenda(KEV, FAUTE), /refuse cette adresse/);
+  // la bonne adresse marche, et un recalcul ne retouche pas les anciennes
+  G.apiActiverAgendaGoogle(BOYAT, BONNE);
+  assert.strictEqual(cal.actifs().filter(e => e.o.guests === BONNE).length, nb);
+  const appels = G.__appelsAgenda;
+  const r = G.synchroAgendas_(ss, 60000);
+  assert.strictEqual(r.crees + r.supprimes, 0); assert.strictEqual(G.__appelsAgenda, appels);
+  G.apiDesactiverAgendaGoogle(BOYAT);
+  // menu
+  G.retirerAdresseAgendaMenu();
+});
+
 console.log('\n' + ok + ' tests OK · ' + G.__mails.length + ' e-mails simulés');
