@@ -276,8 +276,50 @@
       '<b>Google Agenda</b>, sur un ordinateur : « Autres agendas » + → « À partir de l\'URL » → colle le lien.<br>' +
       'Ces agendas se mettent à jour toutes les quelques heures (jusqu\'à 24 h chez Google) : pour l\'immédiat, l\'appli fait foi.</div>' +
       '<input type="text" id="lienAgenda" readonly value="' + esc(url) + '" style="font-size:13px">' +
-      '<div class="carte det" style="font-size:13px">Ce lien est personnel : ne le partage pas.</div></div>';
+      '<div class="carte det" style="font-size:13px">Ce lien est personnel : ne le partage pas (il ouvre aussi l\'appli à ton nom). ' +
+      'Pour un proche, utilise la rubrique ci-dessous.</div>';
+    // Partage avec un proche
+    var pr = S.accueil.agendaProche, up = S.accueil.urlPartage;
+    h += '<div class="etiquette" style="margin-top:18px">Partager mes gardes avec un proche</div>' +
+      '<div class="carte" style="font-size:15px;line-height:1.5">Ton conjoint, ta conjointe… voit <b>tes gardes</b>, à jour, avec ton prénom. ' +
+      'Rien d\'autre : pas l\'appli, pas le planning des autres.</div>';
+    if (pr) {
+      h += '<div class="carte" style="line-height:1.5;border-left:5px solid #1e9e3e">✅ Tes gardes arrivent aussi dans le Google Agenda de <b>' + esc(pr) + '</b>.</div>' +
+        '<button class="btn btn-blanc" onclick="procheGoogle(\'\')">Arrêter le partage avec ' + esc(pr) + '</button>';
+    } else {
+      h += '<div class="det" style="font-size:14px;margin:4px 2px 6px">Il ou elle a un compte Google (Gmail) :</div>' +
+        '<input type="email" id="proche" placeholder="adresse Gmail de ton proche" autocomplete="off" inputmode="email">' +
+        '<button class="btn btn-rouge" onclick="procheGoogle(document.getElementById(\'proche\').value)">Envoyer dans son Google Agenda</button>';
+    }
+    h += '<div class="det" style="font-size:14px;margin:12px 2px 6px">Sinon (iPhone, Outlook…) : un lien à lui envoyer, qui ne montre que tes gardes.</div>';
+    if (up) {
+      h += '<input type="text" id="lienPartage" readonly value="' + esc(up) + '" style="font-size:13px">' +
+        '<button class="btn btn-rouge" onclick="copier(\'lienPartage\')">Copier le lien de partage</button>' +
+        '<div class="carte det" style="font-size:13px;line-height:1.45">Il ou elle s\'y abonne comme expliqué plus haut (iPhone : Ajouter un calendrier avec abonnement). ' +
+        'Tu peux couper l\'accès quand tu veux :</div>' +
+        '<button class="btn btn-blanc" onclick="lienPartage(false)">Révoquer ce lien</button>';
+    } else {
+      h += '<button class="btn btn-blanc" onclick="lienPartage(true)">Créer un lien de partage</button>';
+    }
+    h += '</div>';
     app.innerHTML = h;
+  }
+  function procheGoogle(v) {
+    v = (v || '').trim();
+    if (v && !/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(v)) { alert('Adresse e-mail invalide.'); return; }
+    if (v && !/@(gmail|googlemail)\.com$/i.test(v) && !confirm('Ce n\'est pas une adresse Gmail.\n\nÇa ne marche que si ton proche a un compte Google avec cette adresse. Sinon il ne recevra rien : utilise plutôt le lien de partage.\n\nContinuer ?')) return;
+    if (!v && !confirm('Arrêter d\'envoyer tes gardes dans l\'agenda de ' + S.accueil.agendaProche + ' ?')) return;
+    charge('Enregistrement…');
+    api('apiProcheAgenda', [v], function (r) {
+      S.accueil.agendaProche = r.proche;
+      if (v) alert('C\'est noté : tes gardes arrivent dans son Google Agenda d\'ici quelques minutes.');
+      agenda();
+    });
+  }
+  function lienPartage(creer) {
+    if (!creer && !confirm('Révoquer le lien ? La personne ne verra plus tes gardes (elles disparaissent de son agenda à la prochaine mise à jour).')) return;
+    charge('Enregistrement…');
+    api('apiLienPartage', [creer], function (r) { S.accueil.urlPartage = r.url; agenda(); });
   }
   function activerGoogle() {
     var v = (document.getElementById('gmail').value || '').trim();

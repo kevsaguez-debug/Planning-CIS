@@ -19,6 +19,9 @@ const HORIZON_JOURS = 120;
 
 function doGet(e) {
   const jeton = (e && e.parameter && e.parameter.id) ? String(e.parameter.id).replace(/[^A-Za-z0-9]/g, '') : '';
+  if (e && e.parameter && e.parameter.partage) { // lien donné à un proche : les gardes, rien d'autre
+    return ContentService.createTextOutput(agendaPartageIcs_(String(e.parameter.partage).replace(/[^A-Za-z0-9]/g, ''))).setMimeType(ContentService.MimeType.ICAL);
+  }
   if (e && e.parameter && e.parameter.agenda) {
     return ContentService.createTextOutput(agendaIcs_(jeton)).setMimeType(ContentService.MimeType.ICAL);
   }
@@ -274,6 +277,8 @@ function apiAccueil(jeton) {
     nbAValider: renfortsAValider_(ctx, null).length,
     isp: estIsp_(p) && /^[1-4]$/.test(ctx.maGarde),
     agendaGoogle: (abonnesAgenda_()[cleNom(ctx.nom)] || {}).email || '',
+    agendaProche: (abonnesAgenda_()[cleNom(ctx.nom)] || {}).proche || '',
+    urlPartage: urlPartage_(ctx.d, ctx.nom),
   };
 }
 
@@ -1378,10 +1383,11 @@ function aDesAbonnesAgenda_() { return !!PropertiesService.getScriptProperties()
 
 function apiActiverAgendaGoogle(jeton, email) {
   const ctx = contexte_(jeton);
-  email = String(email || '').trim().toLowerCase();
-  if (!/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/.test(email)) throw new Error('Adresse e-mail invalide.');
-  const a = abonnesAgenda_();
-  a[cleNom(ctx.nom)] = { nom: ctx.nom, email: email, depuis: ctx.aujourdhui };
+  email = adresseValide_(email);
+  const a = abonnesAgenda_(), k = cleNom(ctx.nom);
+  if (a[k] && a[k].proche === email) throw new Error('Cette adresse est celle de ton proche.');
+  a[k] = a[k] || { nom: ctx.nom, depuis: ctx.aujourdhui };
+  a[k].email = email;
   enregistrerAbonnes_(a);
   programmerSynchro_();
   return { ok: true, email: email };
@@ -1389,11 +1395,93 @@ function apiActiverAgendaGoogle(jeton, email) {
 
 function apiDesactiverAgendaGoogle(jeton) {
   const ctx = contexte_(jeton);
-  const a = abonnesAgenda_();
-  delete a[cleNom(ctx.nom)];
+  const a = abonnesAgenda_(), k = cleNom(ctx.nom);
+  if (a[k]) { delete a[k].email; if (!a[k].proche) delete a[k]; }
   enregistrerAbonnes_(a);
   programmerSynchro_(); // ses gardes à venir sont retirées de son agenda
   return { ok: true };
+}
+
+// ---- Partage avec un proche (conjoint…) : ses gardes seulement, jamais l'accès à l'appli ----
+
+const PROP_PARTAGES = 'AGENDA_PARTAGES'; // { jeton de partage : clé du nom }
+
+function adresseValide_(email) {
+  email = String(email || '').trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/.test(email)) throw new Error('Adresse e-mail invalide.');
+  return email;
+}
+
+/** Google Agenda du proche : email vide = retirer. */
+function apiProcheAgenda(jeton, email) {
+  const ctx = contexte_(jeton);
+  const a = abonnesAgenda_(), k = cleNom(ctx.nom);
+  if (email) {
+    email = adresseValide_(email);
+    if (a[k] && a[k].email === email) throw new Error('C\'est déjà ton adresse : mets celle de ton proche.');
+    a[k] = a[k] || { nom: ctx.nom, depuis: ctx.aujourdhui };
+    a[k].proche = email;
+  } else if (a[k]) {
+    delete a[k].proche;
+    if (!a[k].email) delete a[k];
+  }
+  enregistrerAbonnes_(a);
+  programmerSynchro_();
+  return { ok: true, proche: email || '' };
+}
+
+function partages_() {
+  const p = PropertiesService.getScriptProperties().getProperty(PROP_PARTAGES);
+  return p ? JSON.parse(p) : {};
+}
+function enregistrerPartages_(t) { PropertiesService.getScriptProperties().setProperty(PROP_PARTAGES, JSON.stringify(t)); }
+
+function urlPartage_(d, nom) {
+  const t = partages_(), k = cleNom(nom);
+  const code = Object.keys(t).filter(function (c) { return t[c] === k; })[0];
+  const url = urlAppli_(d);
+  return code && url ? url + '?partage=' + code : '';
+}
+
+/** Lien de partage en lecture seule : creer = nouveau lien (l'ancien ne marche plus), sinon révoque. */
+function apiLienPartage(jeton, creer) {
+  const ctx = contexte_(jeton);
+  const t = partages_(), k = cleNom(ctx.nom);
+  Object.keys(t).forEach(function (c) { if (t[c] === k) delete t[c]; });
+  if (creer) t['p' + Utilities.getUuid().replace(/-/g, '')] = k;
+  enregistrerPartages_(t);
+  return { url: urlPartage_(ctx.d, ctx.nom) };
+}
+
+/** Prénom d'un « NOM Prénom ». */
+function prenom_(nom) {
+  return String(nom).split(' ').filter(function (w) { return w !== w.toUpperCase(); }).join(' ') || nomCourt(nom);
+}
+
+/** Version « pour un proche » d'un événement : prénom dans le titre, texte à la 3e personne. */
+function pourProche_(e, nom) {
+  const pr = prenom_(nom), i = e.titre.indexOf(' ');
+  const desc = e.desc.split('\n\n')[0].replace('Tu es en ', pr + ' est en ');
+  return { uid: e.uid, cle: e.cle, d: e.d, f: e.f, titre: e.titre.slice(0, i) + ' ' + pr + ' · ' + e.titre.slice(i + 1), desc: desc, sansAlarme: true };
+}
+
+/** Flux iCal du lien de partage. */
+function agendaPartageIcs_(code) {
+  const k = code ? partages_()[code] : null;
+  if (!k) return calendrierIcs_('Gardes · lien de partage révoqué', []);
+  const ss = classeur_();
+  const d = lireDonnees(ss, true);
+  const p = d.personnes[k];
+  if (!p || /^parti/i.test(p.garde)) return calendrierIcs_('Gardes · lien de partage révoqué', []);
+  const planning = construirePlanning(d);
+  appliquerRemplacements(planning, d);
+  evaluerCouverture(planning, d);
+  const auj = Utilities.formatDate(new Date(), d.tz, 'yyyy-MM-dd');
+  const evs = evenementsAgenda_(d, planning, p.nom, /^[1-4]$/.test(p.garde) ? p.garde : '', ajouterJours(auj, -31), '9999-12-31').map(function (e) {
+    const x = pourProche_(e, p.nom);
+    return evenementIcs_(x.uid + '-p', x.cle, x.d, x.f, x.titre, x.desc, true);
+  });
+  return calendrierIcs_('Gardes de ' + prenom_(p.nom) + ' · ' + d.centre, evs);
 }
 
 function programmerSynchro_() {
@@ -1467,11 +1555,16 @@ function synchroAgendas_(ss, budget) {
     Object.keys(abonnes).forEach(function (k) {
       const a = abonnes[k], p = d.personnes[k];
       if (!p || !p.disponible) return; // parti : ses gardes à venir sont retirées
-      evenementsAgenda_(d, planning, p.nom, /^[1-4]$/.test(p.garde) ? p.garde : '', auj, fin).forEach(function (e) {
-        const cle = k.replace(/\s+/g, '_') + '|' + e.uid.replace(/-/g, '|');
-        const desc = e.desc + '\n\nInvitation automatique : ne réponds pas Oui / Non, ça ne change rien au planning.';
-        voulu[cle] = { titre: e.titre, debut: date(e.cle, e.d), fin: date(e.cle, e.f), desc: desc, email: a.email, jour: e.cle,
-          sig: empreinte_([e.titre, e.cle, e.d, e.f, desc, a.email].join('|')) };
+      evenementsAgenda_(d, planning, p.nom, /^[1-4]$/.test(p.garde) ? p.garde : '', auj, fin).forEach(function (e0) {
+        // l'agent (a.email) et son proche (a.proche, clé « ~P ») : un événement chacun
+        [[a.email, ''], [a.proche, '~P']].forEach(function (dest) {
+          if (!dest[0]) return;
+          const e = dest[1] ? pourProche_(e0, p.nom) : e0;
+          const cle = k.replace(/\s+/g, '_') + dest[1] + '|' + e.uid.replace(/-/g, '|');
+          const desc = e.desc + '\n\nInvitation automatique : ne réponds pas Oui / Non, ça ne change rien au planning.';
+          voulu[cle] = { titre: e.titre, debut: date(e.cle, e.d), fin: date(e.cle, e.f), desc: desc, email: dest[0], jour: e.cle,
+            sig: empreinte_([e.titre, e.cle, e.d, e.f, desc, dest[0]].join('|')) };
+        });
       });
     });
     // Ce qui existe (événements de l'agenda de synchro à partir d'aujourd'hui)

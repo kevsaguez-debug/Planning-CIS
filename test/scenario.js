@@ -15,7 +15,7 @@ const test = (nom, fn) => { fn(); ok++; console.log('✔ ' + nom); };
 // Les écritures de l'appli redessinent les tableurs en arrière-plan (déclencheur « repriseRecalcul »).
 // Dans les tests, ce déclencheur part juste après l'appel (sauf si G.__sansFond).
 ['apiDeclarer', 'apiAnnuler', 'apiProposerRenfort', 'apiValiderRenfort', 'apiDeclarerIndispo', 'apiModifierIndispo', 'apiEnregistrerAgent',
-  'apiEnregistrerTrinomes', 'apiSupprimerTrinomes', 'apiEnregistrerReglages', 'apiRecalculer', 'apiAnnulerMouvement', 'apiIspAjouter', 'apiIspRetirer', 'apiActiverAgendaGoogle', 'apiDesactiverAgendaGoogle'].forEach(n => {
+  'apiEnregistrerTrinomes', 'apiSupprimerTrinomes', 'apiEnregistrerReglages', 'apiRecalculer', 'apiAnnulerMouvement', 'apiIspAjouter', 'apiIspRetirer', 'apiActiverAgendaGoogle', 'apiDesactiverAgendaGoogle', 'apiProcheAgenda', 'apiLienPartage'].forEach(n => {
   const orig = G[n];
   G[n] = (...a) => {
     const r = orig(...a);
@@ -730,6 +730,56 @@ test('Google Agenda : invitations créées, mises à jour au changement, retiré
   assert(G.__declencheurs.includes('synchroAgendas'));
   G.synchroAgendas();
   G.apiDesactiverAgendaGoogle(KEV);
+});
+
+test('Partage avec un proche : Google Agenda du proche et lien en lecture seule', () => {
+  const PROCHE = 'conjointe.test@gmail.com';
+  const cal0 = Object.values(G.__agendas)[0];
+  const avant = cal0 ? cal0.actifs().length : 0;
+  // proche seul (l'agent n'a pas activé Google pour lui-même)
+  G.apiProcheAgenda(KEV, PROCHE);
+  assert.strictEqual(G.apiAccueil(KEV).agendaProche, PROCHE);
+  assert(!G.apiAccueil(KEV).agendaGoogle);
+  assert(!JSON.stringify(ss.getSheets().map(sh => sh.v)).includes(PROCHE), 'adresse du proche absente du classeur');
+  const cal = Object.values(G.__agendas)[0];
+  const evP = cal.actifs().filter(e => e.o.guests === PROCHE);
+  assert(evP.length > 10, 'gardes envoyées au proche : ' + evP.length);
+  assert(evP.every(e => / Kevin · /.test(e.titre) && /Kevin est en /.test(e.o.description) && !/Déclare-la/.test(e.o.description)), evP[0].titre + ' / ' + evP[0].o.description);
+  assert.throws(() => G.apiActiverAgendaGoogle(KEV, PROCHE), /proche/);
+  // l'agent s'inscrit aussi : deux séries distinctes, celle du proche ne bouge pas
+  G.apiActiverAgendaGoogle(KEV, 'kevin.test@gmail.com');
+  assert.strictEqual(cal.actifs().filter(e => e.o.guests === PROCHE).length, evP.length);
+  assert.strictEqual(cal.actifs().filter(e => e.o.guests === 'kevin.test@gmail.com').length, evP.length);
+  assert.throws(() => G.apiProcheAgenda(KEV, 'kevin.test@gmail.com'), /ton adresse/);
+  // l'agent se désinscrit : le proche garde les gardes
+  G.apiDesactiverAgendaGoogle(KEV);
+  assert.strictEqual(G.apiAccueil(KEV).agendaProche, PROCHE);
+  assert.strictEqual(cal.actifs().filter(e => e.o.guests === PROCHE).length, evP.length);
+  assert(!cal.actifs().some(e => e.o.guests === 'kevin.test@gmail.com'));
+  // arrêt du partage
+  G.apiProcheAgenda(KEV, '');
+  assert(!cal.actifs().some(e => e.o.guests === PROCHE));
+  assert.strictEqual(cal.actifs().length, avant);
+  assert(!G.abonnesAgenda_()[G.cleNom('SAGUEZ Kevin')], 'plus aucune inscription');
+
+  // lien de partage
+  assert(!G.apiAccueil(KEV).urlPartage);
+  const u1 = G.apiLienPartage(KEV, true).url;
+  assert(/\?partage=p[0-9a-f]{32}$/.test(u1), u1);
+  assert.strictEqual(G.apiAccueil(KEV).urlPartage, u1);
+  const code1 = u1.split('partage=')[1];
+  const ics = G.doGet({ parameter: { partage: code1 } }).texte;
+  assert(/X-WR-CALNAME:Gardes de Kevin/.test(ics) && /SUMMARY:.* Kevin · /.test(ics), 'flux du proche');
+  assert(!/VALARM/.test(ics), 'pas d\'alarme chez le proche');
+  // le code de partage n'ouvre pas l'appli
+  assert.throws(() => G.apiAccueil(code1), /Lien inconnu/);
+  // nouveau lien : l'ancien est révoqué
+  const u2 = G.apiLienPartage(KEV, true).url;
+  assert(u2 !== u1);
+  assert(/révoqué/.test(G.doGet({ parameter: { partage: code1 } }).texte));
+  assert(/Gardes de Kevin/.test(G.doGet({ parameter: { partage: u2.split('partage=')[1] } }).texte));
+  assert.strictEqual(G.apiLienPartage(KEV, false).url, '');
+  assert(/révoqué/.test(G.doGet({ parameter: { partage: u2.split('partage=')[1] } }).texte));
 });
 
 console.log('\n' + ok + ' tests OK · ' + G.__mails.length + ' e-mails simulés');

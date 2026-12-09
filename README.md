@@ -57,6 +57,12 @@ Synchro quelques minutes après chaque recalcul et chaque nuit, de aujourd'hui �
 reprise automatique si le temps manque). Adresses dans les propriétés du script, jamais dans le classeur.
 1re fois : menu **📅 Google Agenda : synchroniser maintenant** pour accepter l'accès à Google Agenda.
 Le lien iCal (abonnement) reste pour ceux qui n'ont pas de compte Google.
+L'agenda de synchro est masqué automatiquement chez le propriétaire (il contient les gardes de tous les inscrits).
+
+**Partage avec un proche** (même écran) : une adresse Google en plus, qui reçoit les gardes de l'agent avec son prénom
+(« 🚒 Kevin · AST 2 · Nuit »), et/ou un lien iCal en lecture seule `?partage=…` (propriété `AGENDA_PARTAGES`),
+révocable : il ne donne jamais accès à l'appli. Le lien personnel `?id=…&agenda=1` ne doit pas être partagé
+(il contient le code de l'appli).
 
 ## Qui voit quoi
 
