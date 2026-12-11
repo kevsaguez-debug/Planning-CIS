@@ -27,9 +27,9 @@ const membres = (d, g, k) => G.trinomesAu(d, g, k).map(t => t.nom + ':' + t.memb
 
 G.initialiser();
 const j = {};
-['SAGUEZ Kevin', 'BONNEFOY Benoît', 'GIGANTE Eric', 'BROYER Christophe'].forEach((n, i) => { j['tok' + i] = n; });
+['SAGUEZ Kevin', 'BONNEFOY Benoît', 'GIGANTE Eric', 'BROYER Christophe', 'MICHEL Valérie'].forEach((n, i) => { j['tok' + i] = n; });
 G.enregistrerJetons_(j);
-const [KEV, BEN, ERIC, CHRIS] = Object.keys(j);
+const [KEV, BEN, ERIC, CHRIS, VAL] = Object.keys(j);
 const ADMIN = 'kevin.test@gmail.com';
 
 let avant;
@@ -155,6 +155,47 @@ test('changement de garde : sort du trinôme, du rôle et des prévenus (tout de
   G.surModification({ range: eff().getRange(li, v[h].indexOf('Garde') + 1), oldValue: '1', value: '4' });
   assert.strictEqual(cellule('THOMASSIN Jérémy', 'Trinôme'), '');
   setHorloge(new Date('2026-12-20T10:00:00+01:00'));
+});
+
+test('ISP de garde : sur toutes les gardes par défaut, se retire et revient', () => {
+  let { d } = etat();
+  const stag = d.gardes['1'].stagiaireDefaut;
+  G.ecrireChampEffectif(ss, d, d.personnes[G.cleNom('MICHEL Valérie')], 'Rôle', 'ISP de garde');
+  G.ecrireChampEffectif(ss, d, d.personnes[G.cleNom('SAGUEZ Kevin')], 'Prévenu des absences', true);
+  let e = etat(); d = e.d;
+  assert.strictEqual(d.gardes['1'].stagiaireDefaut, stag, 'le rôle ISP ne touche pas au stagiaire');
+  const g1 = e.p.creneaux.filter(c => c.garde === '1' && c.cle >= '2026-12-20');
+  assert(g1.length > 20 && g1.every(c => c.isp.some(x => x.nom === 'MICHEL Valérie' && x.defaut)), 'sur toutes les gardes de la garde 1');
+  assert(e.p.creneaux.filter(c => c.garde !== '1').every(c => !c.isp.some(x => x.nom === 'MICHEL Valérie')), 'pas sur les autres gardes');
+  const nEvs = G.evenementsAgenda_(d, e.p, 'MICHEL Valérie', '1', '2026-12-20', '2027-12-31').length;
+  assert(nEvs >= g1.length, 'gardes dans son agenda');
+  let q = G.apiIsp(VAL);
+  assert(q.moiDefaut && q.creneaux[0].presents.some(x => x.moi && x.defaut));
+  // elle se retire : prévenus avertis, plus sur la garde, toujours sur les autres
+  const c0 = q.creneaux[0], mails = G.__mails.length;
+  G.apiIspAbsent(VAL, c0.id);
+  while (G.__declencheurs.includes('repriseRecalcul')) G.repriseRecalcul();
+  assert.strictEqual(G.__mails.length, mails + 1); assert(/ISP absent/.test(G.__mails[mails].subject));
+  q = G.apiIsp(VAL);
+  const c1 = q.creneaux.find(x => x.id === c0.id);
+  assert(!c1.presents.some(x => x.moi) && c1.absents.some(x => x.moi), 'retirée de cette garde');
+  assert(q.creneaux.filter(x => x.id !== c0.id).every(x => x.presents.some(y => y.moi)), 'toujours sur les autres');
+  e = etat();
+  assert.strictEqual(G.evenementsAgenda_(e.d, e.p, 'MICHEL Valérie', '1', '2026-12-20', '2027-12-31').length, nEvs - 1, 'agenda à jour');
+  assert(/ISP absent/.test(e.d.remplacements.find(r => r.ispAbsent).statut.join()), 'pas d\'alerte « pas de garde »');
+  assert.throws(() => G.apiIspAbsent(VAL, c0.id), /pas sur cette garde/);
+  assert.throws(() => G.apiIspAbsent(CHRIS, q.creneaux[1].id, 'MICHEL Valérie'), /propres disponibilités/);
+  // elle revient
+  G.apiIspRetirer(VAL, c1.absents[0].ligne);
+  while (G.__declencheurs.includes('repriseRecalcul')) G.repriseRecalcul();
+  assert(G.apiIsp(VAL).creneaux.find(x => x.id === c0.id).presents.some(x => x.moi), 'de nouveau sur la garde');
+  // le chef la retire : journal, pas d'e-mail
+  const m2 = G.__mails.length;
+  G.apiIspAbsent(BEN, q.creneaux[2].id, 'MICHEL Valérie');
+  assert.strictEqual(G.__mails.length, m2);
+  // rôle enlevé : plus par défaut
+  G.ecrireChampEffectif(ss, etat().d, etat().d.personnes[G.cleNom('MICHEL Valérie')], 'Rôle', '');
+  assert(etat().p.creneaux.every(c => !c.isp.some(x => x.defaut)));
 });
 
 test('aucun e-mail aux agents (seulement au super admin)', () => {

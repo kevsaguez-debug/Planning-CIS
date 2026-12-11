@@ -441,7 +441,7 @@ function initNotice(ss) {
     [X, 'Appli › « Mon équipe » : compétences, permis, fonction, nouvelle recrue, changement de garde, départ, trinômes datés, stagiaire par défaut, e-mails. Tout est noté dans « Historique ».'],
     [S, 'Renforts (garde à 8 : une place libre)'],
     [X, 'Appli › « Renforts » : chacun voit les places libres de toutes les gardes (date, heure, place), sans les noms, et peut se proposer. Le chef ou l\'adjoint valide dans son Tableau de bord : le renfort prend la place et compte dans l\'armement. Il peut aussi ajouter directement quelqu\'un.\nDans « Remplacements » : Absent = « ' + RENFORT + ' », colonne Validation = Validé / Refusé.'],
-    [X, 'Infirmiers (ISP) : pas de trinôme, ils se mettent sur les gardes quand ils sont disponibles. Appli › « 🩺 Mes disponibilités ISP » (l\'infirmier) ou Tableau de bord › « 🩺 Infirmiers (ISP) » (le chef). Ligne ISP sur le planning, hors armement des engins.\nDans « Remplacements » : Absent = « ' + ISP_DISPO + ' », Remplacé par = l\'infirmier.'],
+    [X, 'Infirmiers (ISP) : pas de trinôme, ils se mettent sur les gardes quand ils sont disponibles. Appli › « 🩺 Mes disponibilités ISP » (l\'infirmier) ou Tableau de bord › « 🩺 Infirmiers (ISP) » (le chef). Ligne ISP sur le planning, hors armement des engins.\nISP de garde (Effectif › Rôle) : sur toutes les gardes de sa garde par défaut, il se retire dans l\'appli quand il n\'est pas là.\nDans « Remplacements » : Absent = « ' + ISP_DISPO + ' », Remplacé par = l\'infirmier.'],
     [S, 'À savoir'],
     [X, '• N\'écris jamais dans les onglets des mois : ils sont recalculés.\n• Erreur dans Remplacements ? Corrige la ligne ou efface-la entièrement.'],
   ];
@@ -850,7 +850,7 @@ function passerEnEffectifUnique() {
     return;
   }
   generer(ss, null);
-  ui.alert('C\'est fait ✔', 'Dans Effectif :\n• Trinôme : T1, T2 ou T3 dans sa garde (vide = hors trinôme, DISPO)\n• Rôle : Chef de garde, Adjoint ou Stagiaire de garde\n' +
+  ui.alert('C\'est fait ✔', 'Dans Effectif :\n• Trinôme : T1, T2 ou T3 dans sa garde (vide = hors trinôme, DISPO)\n• Rôle : Chef de garde, Adjoint, Stagiaire de garde ou ISP de garde\n' +
     '• Prévenu des absences : case cochée = reçoit un e-mail à chaque absence de sa garde\n\nLes onglets Gardes et Trinômes sont masqués (clic droit sur la barre des onglets pour les revoir).' +
     (r.ajouts.length ? '\n\nChangements de trinôme datés ajoutés dans Mouvements : ' + r.ajouts.map(function (m) { return nomCourt(m.agent) + ' → ' + m.valeur + ' le ' + m.cle.split('-').reverse().join('/'); }).join(', ') + '.' : ''), ui.ButtonSet.OK);
 }

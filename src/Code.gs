@@ -781,11 +781,13 @@ function lireDonnees(ss, depuisCache) {
   if (d.rolesEffectif) {
     GARDES_IDS.forEach(function (id) { d.gardes[id].chef = ''; d.gardes[id].adjoint = ''; d.gardes[id].stagiaireDefaut = ''; });
     parLigne.forEach(function (p) {
-      if (!/^[1-4]$/.test(p.garde) || !p.role) return;
+      if (!/^[1-4]$/.test(p.garde) || !p.role || p.role === ROLES[3]) return;
       const G = d.gardes[p.garde], champ = p.role === ROLES[0] ? 'chef' : p.role === ROLES[1] ? 'adjoint' : 'stagiaireDefaut';
       if (!G[champ]) G[champ] = p.nom;
     });
   }
+  // ISP de garde : sur toutes les gardes de sa garde par défaut, il se retire quand il n'est pas là
+  d.ispDefaut = d.rolesEffectif ? parLigne.filter(function (p) { return p.role === ROLES[3] && estIsp_(p) && p.disponible; }) : [];
   if (d.prevenusEffectif) {
     GARDES_IDS.forEach(function (id) {
       d.gardes[id].prevenus = parLigne.filter(function (p) { return p.prevenu && p.garde === id; }).map(function (p) { return p.nom; });
@@ -1146,7 +1148,9 @@ function construirePlanningGarde(d, g) {
       membres(t).forEach(function (n) { c.positions.push(position('AST' + (i + 1), c, n, t)); });
     });
     c.renforts = [];
-    c.isp = []; // infirmiers qui se sont mis disponibles (aucun par défaut)
+    // infirmiers : les « ISP de garde » par défaut, puis ceux qui se mettent disponibles (Remplacements)
+    c.isp = (d.ispDefaut || []).filter(function (p) { return gardeAu_(d, p, c.cle) === g && !indisponible_(d, p.nom, c.cle); })
+      .map(function (p) { return { nom: p.nom, d: c.debut, f: c.fin, defaut: true }; });
     if (G.stagiaireDefaut) c.positions.push(position('STAG', c, G.stagiaireDefaut, null));
   });
   return { creneaux: creneaux, annee: annee };
@@ -1245,6 +1249,21 @@ function appliquerRemplacements(planning, d) {
         p.segments = segs;
       });
     });
+    if (!trouve && estIsp_(d.personnes[cleNom(r.titulaire)])) { // infirmier qui se retire d'une garde
+      cibles.forEach(function (c) {
+        const l = [];
+        c.isp.forEach(function (x) {
+          if (cleNom(x.nom) !== cleNom(r.titulaire) || x.f <= deb || fin <= x.d) { l.push(x); return; }
+          if (x.d < deb) l.push({ nom: x.nom, d: x.d, f: deb, ligne: x.ligne, defaut: x.defaut });
+          if (fin < x.f) l.push({ nom: x.nom, d: fin, f: x.f, ligne: x.ligne, defaut: x.defaut });
+        });
+        if (r.remplacant) l.push({ nom: r.remplacant, d: Math.max(deb, c.debut), f: Math.min(fin, c.fin), ligne: r.ligne });
+        c.isp = l;
+      });
+      r.ispAbsent = true;
+      r.statut.push(r.remplacant ? '🩺 ISP remplacé(e) par ' + r.remplacant : '🩺 ISP absent(e) (pas de remplacement obligatoire)');
+      return;
+    }
     if (!trouve) { r.statut.push('⚠ ' + r.titulaire + ' n\'est pas de garde sur ce créneau : vérifier date / créneau'); return; }
     if (roleStag) {
       r.statut.push(r.remplacant ? '✅ stagiaire remplacé par ' + r.remplacant : '✅ stagiaire absent (pas de remplacement obligatoire)');
@@ -1532,7 +1551,7 @@ function dessinerMois(ss, planning, d, mois) {
     }
     if (c.isp.length) {
       V[L.isp - 1][col] = c.isp.map(function (x) { return nomCourt(x.nom) + ((x.d > c.debut || x.f < c.fin) ? ' ' + hh(x.d) + '-' + hh(x.f) : ''); }).join('\n');
-      N[L.isp - 1][col] = 'Infirmier(s) disponible(s) sur cette garde (saisi dans l\'appli ou dans Remplacements : Absent = « ' + ISP_DISPO + ' »). Ne compte pas dans l\'armement des engins.';
+      N[L.isp - 1][col] = 'Infirmier(s) sur cette garde : ISP de garde (Effectif › Rôle, présent par défaut) ou ISP qui se met disponible (appli, ou Remplacements : Absent = « ' + ISP_DISPO + ' »). Ne compte pas dans l\'armement des engins.';
       lignes[L.isp - 1][0] = Math.max(lignes[L.isp - 1][0], c.isp.length);
     }
 
@@ -1815,9 +1834,9 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i;
 const COL_AGENDA = 'Agenda Google';
 // Effectif unique : trinôme, rôle dans la garde et « prévenu des absences » se règlent dans Effectif
 const COL_TRINOME = 'Trinôme', COL_ROLE = 'Rôle', COL_PREVENU = 'Prévenu des absences';
-const ROLES = ['Chef de garde', 'Adjoint', 'Stagiaire de garde'];
+const ROLES = ['Chef de garde', 'Adjoint', 'Stagiaire de garde', 'ISP de garde'];
 function trinomeCode_(x) { const m = String(x === undefined || x === null ? '' : x).trim().toUpperCase().match(/^T?\s*([123])$/); return m ? 'T' + m[1] : ''; }
-function roleCode_(x) { const t = String(x || '').trim(); return /^chef/i.test(t) ? ROLES[0] : /^adj/i.test(t) ? ROLES[1] : /^stag/i.test(t) ? ROLES[2] : ''; }
+function roleCode_(x) { const t = String(x || '').trim(); return /^chef/i.test(t) ? ROLES[0] : /^adj/i.test(t) ? ROLES[1] : /^stag/i.test(t) ? ROLES[2] : /^(isp|inf)/i.test(t) ? ROLES[3] : ''; }
 
 /** Personne de l'effectif d'après son nom complet (ou le début du nom s'il n'y a qu'une personne qui correspond). */
 function personneParNom(d, x) {

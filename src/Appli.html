@@ -207,6 +207,7 @@
     h += '<div class="section">' + (q.chef ? puces(q.gardesGerees, q.garde, 'ispEcran') : '');
     h += '<div class="carte det" style="font-size:14px;line-height:1.45">' + (q.chef
       ? 'Choisis l\'infirmier, puis touche <b>+</b> sur les gardes où il est disponible. Il apparaît sur la ligne ISP du planning (il ne compte pas dans l\'armement des engins).'
+      : q.moiDefaut ? 'Tu es sur <b>toutes les gardes</b> de ta garde par défaut. Touche <b>Me retirer</b> sur celles où tu ne peux pas venir : le chef de garde est prévenu (pas de remplacement à trouver).'
       : 'Touche <b>Je suis dispo</b> sur les gardes où tu peux venir : tu apparais sur la ligne ISP du planning et le chef de garde est prévenu.') + '</div>';
     if (q.chef) {
       if (!q.infirmiers.length) h += '<div class="carte vide">Aucun ISP dans l\'effectif (grade ISP).</div>';
@@ -219,10 +220,15 @@
       var moi = c.presents.filter(function (p) { return p.moi; })[0];
       var noms = c.presents.map(function (p) {
         return '<span style="display:inline-flex;align-items:center;gap:4px;margin-right:8px"><b style="color:#b0306f">🩺 ' + esc(court(p.nom)) + '</b>' + (p.partiel ? ' <span class="det">' + esc(p.partiel) + '</span>' : '') +
-          (q.chef ? '<button class="lien" aria-label="Retirer" onclick="ispRetirer(' + p.ligne + ')">✕</button>' : '') + '</span>';
+          (q.chef ? '<button class="lien" aria-label="Retirer" onclick="' + (p.defaut ? 'ispAbsent(' + i + ',' + js(p.nom) + ')' : 'ispRetirer(' + p.ligne + ')') + '">✕</button>' : '') + '</span>';
+      }).join('') + c.absents.map(function (p) {
+        return '<span style="display:inline-flex;align-items:center;gap:4px;margin-right:8px;color:#8a8580"><s>🩺 ' + esc(court(p.nom)) + '</s> <span class="det">absent(e)</span>' +
+          (q.chef ? '<button class="lien" aria-label="Remettre" onclick="ispRetirer(' + p.ligne + ',true)">↺</button>' : '') + '</span>';
       }).join('');
+      var absMoi = c.absents.filter(function (p) { return p.moi; })[0];
       var bouton = q.chef ? '<button class="btn btn-blanc btn-petit" style="width:auto;padding:0 14px" onclick="ispAjouter(' + i + ')" aria-label="Ajouter l\'ISP choisi"><b style="font-size:22px">+</b></button>'
-        : moi ? '<button class="btn btn-blanc btn-petit" style="width:auto;padding:0 12px" onclick="ispRetirer(' + moi.ligne + ')">Me retirer</button>'
+        : moi ? '<button class="btn btn-blanc btn-petit" style="width:auto;padding:0 12px" onclick="' + (moi.defaut ? 'ispAbsent(' + i + ')' : 'ispRetirer(' + moi.ligne + ')') + '">Me retirer</button>'
+        : absMoi ? '<button class="btn btn-rouge btn-petit" style="width:auto;padding:0 12px" onclick="ispRetirer(' + absMoi.ligne + ',true)">Je serai là</button>'
         : '<button class="btn btn-rouge btn-petit" style="width:auto;padding:0 12px" onclick="ispAjouter(' + i + ')">Je suis dispo</button>';
       return '<div><span style="min-width:62px;display:flex;flex-direction:column;border-left:4px solid ' + esc(q.couleur) + ';padding-left:8px"><small class="det">' + esc(c.jourCourt) + '</small><b class="cond" style="font-size:20px">' + esc(c.jourNum) + '</b><small class="det">' + esc(c.mois) + '</small></span>' +
         '<span style="flex-grow:1;display:flex;flex-direction:column;gap:3px"><span style="font-weight:600">' + esc(c.libelle) + '</span><span class="det" style="font-size:14px">' + esc(c.horaire) + '</span>' +
@@ -237,8 +243,14 @@
     charge('Enregistrement…');
     api('apiIspAjouter', [c.id, nom], function () { ispEcran(q.garde); });
   }
-  function ispRetirer(ligne) {
-    if (!confirm('Retirer cette disponibilité ?')) return;
+  function ispAbsent(i, nom) {
+    var q = S.isp, c = q.creneaux[i];
+    if (!confirm((nom ? court(nom) + ' ne sera pas là' : 'Tu ne seras pas là') + ' : ' + c.jourCourt + ' ' + c.jourNum + ' ' + c.mois + ' · ' + c.libelle + ' ?')) return;
+    charge('Enregistrement…');
+    api('apiIspAbsent', [c.id, nom || q.nom], function () { ispEcran(q.garde); });
+  }
+  function ispRetirer(ligne, retour) {
+    if (!confirm(retour ? 'Remettre sur cette garde ?' : 'Retirer cette disponibilité ?')) return;
     var q = S.isp;
     charge('Enregistrement…');
     api('apiIspRetirer', [ligne], function () { ispEcran(q.garde); });
