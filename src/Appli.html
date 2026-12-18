@@ -571,11 +571,13 @@
     var e = S.ech, h = entete('Échanger un week-end', e.garde ? 'dessinerEchAgent()' : echSortie(), echSous());
     h += '<div class="section"><div class="etiquette">1 · Quel week-end ?</div>';
     if (!e.weekends.length) h += '<div class="carte vide">Aucun week-end de garde à venir.</div>';
-    h += e.weekends.map(function (w, i) { return carteWe(w, 'S.ech.we=S.ech.weekends[' + i + '];S.ech.rempl=null;dessinerEchWe()', e.we && e.we.id === w.id); }).join('');
-    if (e.we) h += '<div class="etiquette" id="echCreneaux">' + (e.moi ? 'Tes' : 'Ses') + ' créneaux ce week-end</div><div class="carte">' + lignesWe(e.we) + '</div>';
-    h += '</div>';
-    if (e.we) h += '<div class="bas"><button class="btn btn-rouge" onclick="echCandidats()">Suivant · qui le prend ?</button></div>';
-    app.innerHTML = h;
+    h += e.weekends.map(function (w, i) {
+      var choisi = e.we && e.we.id === w.id;
+      return carteWe(w, 'S.ech.we=' + (choisi ? 'null' : 'S.ech.weekends[' + i + ']') + ';S.ech.rempl=null;dessinerEchWe(' + i + ')', choisi) +
+        (choisi ? '<div class="carte" id="echCreneaux"><div class="etiquette" style="margin:0 0 4px">' + (e.moi ? 'Tes' : 'Ses') + ' créneaux ce week-end</div>' + lignesWe(e.we) +
+          '<button class="btn btn-rouge" style="margin-top:12px" onclick="echCandidats()">Suivant · qui le prend ?</button></div>' : '');
+    }).join('');
+    app.innerHTML = h + '</div>';
   }
   function echCandidats() {
     charge('Recherche des collègues libres…');

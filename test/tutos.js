@@ -154,7 +154,7 @@ vrais.forEach(n => n.split(/[\s-]+/).forEach(m => { if (m.length > 2 && interdit
   // Échange de week-end (à la fin : il modifie le planning)
   await ouvrir('membre');
   await clic('Échanger un week-end'); await page.waitForTimeout(300);
-  await page.locator('.carte.garde').nth(0).click(); await page.waitForTimeout(200); await shot('e01-echange-weekend', true);
+  await page.locator('.carte.garde').nth(0).click(); await page.waitForTimeout(200); await shot('e01-echange-weekend');
   await clic('Suivant · qui le prend'); await page.waitForTimeout(400); await shot('e02-echange-qui', true);
   await page.locator('.choix button').first().click(); await page.waitForTimeout(200);
   await clic('Suivant · son week-end'); await page.waitForTimeout(400);
