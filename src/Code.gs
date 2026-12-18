@@ -833,6 +833,7 @@ function lireDonnees(ss, depuisCache) {
       titulaire: [STAGIAIRE_EN_PLUS, RENFORT, ISP_DISPO].indexOf(nettoyer(r[i][3])) >= 0 ? '' : nettoyer(r[i][3]), remplacant: nettoyer(r[i][4]),
       renfort: nettoyer(r[i][3]) === RENFORT, isp: nettoyer(r[i][3]) === ISP_DISPO, validation: /^valid/i.test(String(r[i][10] || '').trim()) ? 'Validé' : /^refus/i.test(String(r[i][10] || '').trim()) ? 'Refusé' : '',
       de: heure(r[i][5], tz), a: heure(r[i][6], tz), par: nettoyer(r[i][9]), statut: [],
+      echange: (String(r[i][7] || '').match(/🔁 échange week-end #(\w+)/) || [])[1] || '',
     });
   }
 
@@ -1059,7 +1060,7 @@ function construirePlanningGarde(d, g) {
     if (Number(mois.slice(0, 4)) > annee) return;
     const ordres = {}; ordres[ven] = [a, b, cc]; ordres[sam] = [cc, a, b]; ordres[dim] = [b, cc, a];
     const has = function (x) { return w.jours.indexOf(x) >= 0; };
-    const ext = { weekend: true, mois: mois, wkIndex: k };
+    const ext = { weekend: true, mois: mois, wkIndex: k, vendredi: ven };
 
     const jour = function (cle, type, poste) {
       const autres = [0, 1, 2].filter(function (t) { return t !== poste; });

@@ -236,7 +236,7 @@ function gardesDeclarables_(ctx, filtreNom, gardeFiltre, sansIsp) {
     });
     return {
       id: g.id, garde: g.garde, couleur: ctx.d.gardes[g.garde].couleur, cle: g.cle, nature: g.nature, libelle: libelle, ferie: g.ferie,
-      jourCourt: JOURS_COURTS[j], jourNum: g.cle.slice(8, 10), mois: MOIS[Number(g.cle.slice(5, 7)) - 1].slice(0, 4).toLowerCase() + '.',
+      jourCourt: JOURS_COURTS[j], jourNum: g.cle.slice(8, 10), mois: moisCourt_(g.cle),
       dateTxt: JOURS_COURTS[j] + ' ' + g.cle.slice(8, 10) + '/' + g.cle.slice(5, 7),
       horaire: hh(g.debut) + ' – ' + hh(g.fin), debut: g.debut, fin: g.fin,
       role: rolesTxt.join(' / '), roleCode: g.roles.length ? g.roles[0].role : '',
@@ -500,15 +500,242 @@ function apiDeclarer(jeton, data) {
   }
 }
 
+// ======================= ÉCHANGE DE WEEK-END =======================
+//
+// Un agent cède tout son week-end de garde à un agent d'une autre garde, et prend (ou non) un
+// week-end de celui-ci en retour. Mêmes lignes que des déclarations ordinaires dans Remplacements
+// (une par nuit / jour), regroupées par une étiquette dans le commentaire : un seul e-mail aux
+// prévenus des deux gardes, annulation en une fois. Les agendas suivent le planning.
+
+const TAG_ECHANGE = '🔁 échange week-end #';
+const HORIZON_ECHANGE = 366;
+const LIB_CRENEAU_WE = { NUIT: 'nuit', JOUR: 'jour', MATIN: 'matin', APREM: 'après-midi' };
+
+const MOIS_COURTS_ = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
+function moisCourt_(k) { return MOIS_COURTS_[Number(k.slice(5, 7)) - 1]; }
+function plageWe_(du, au) {
+  const j = function (k) { return String(Number(k.slice(8, 10))); };
+  return du.slice(0, 7) === au.slice(0, 7) ? j(du) + ' → ' + j(au) + ' ' + moisCourt_(au) : j(du) + ' ' + moisCourt_(du) + ' → ' + j(au) + ' ' + moisCourt_(au);
+}
+
+/** Week-ends de garde à venir d'un agent, dans sa garde : {id: garde|vendredi, garde, du, au, decl: [{id, cle, nature, ferie, creneaux, lignes}]}. */
+function weekendsDe_(ctx, nom) {
+  const fin = ajouterJours(ctx.aujourdhui, HORIZON_ECHANGE), par = {}, ordre = [];
+  const p = ctx.d.personnes[cleNom(nom)];
+  // Étendue de chaque week-end (vendredi → dernier férié rattaché) : la nuit d'un lundi de Pâques en fait partie
+  const etendue = {}, weDe = {};
+  ctx.planning.creneaux.forEach(function (c) {
+    if (!c.weekend) return;
+    const id = c.garde + '|' + (c.vendredi || c.ferieRattache || ajouterJours(c.cle, -((jourSemaine(c.cle) + 2) % 7)));
+    const e = etendue[id] = etendue[id] || { du: c.cle, au: c.cle };
+    if (c.cle < e.du) e.du = c.cle;
+    if (c.cle > e.au) e.au = c.cle;
+  });
+  Object.keys(etendue).forEach(function (id) {
+    for (let k = etendue[id].du; k <= etendue[id].au; k = ajouterJours(k, 1)) weDe[id.split('|')[0] + '|' + k] = id;
+  });
+  ctx.planning.creneaux.forEach(function (c) {
+    if (c.cle < ctx.aujourdhui || c.cle > fin) return;
+    const id = weDe[c.garde + '|' + c.cle];
+    if (!id || !p || c.garde !== gardeAu_(ctx.d, p, c.cle)) return; // les week-ends de SA garde (pas ceux pris en échange)
+    const roles = rolesDe_(c, nom).filter(function (r) { return r.role !== 'ISP' && r.role !== 'DISPO'; });
+    if (!roles.length) return;
+    const ven = id.split('|')[1];
+    let w = par[id];
+    if (!w) { w = par[id] = { id: id, garde: c.garde, vendredi: ven, du: c.cle, au: c.cle, decl: [] }; ordre.push(w); }
+    if (c.cle < w.du) w.du = c.cle;
+    if (c.cle > w.au) w.au = c.cle;
+    const nature = c.type === 'NUIT' ? 'Nuit' : 'Jour', k = c.garde + '|' + c.cle + '|' + nature;
+    let x = w.decl.filter(function (y) { return y.id === k; })[0];
+    if (!x) { x = { id: k, cle: c.cle, nature: nature, ferie: c.ferie || '', creneaux: [], lignes: [] }; w.decl.push(x); }
+    x.creneaux.push(c);
+    roles.forEach(function (r) {
+      x.lignes.push({ cle: c.cle, date: JOURS_COURTS[jourSemaine(c.cle)] + ' ' + c.cle.slice(8, 10),
+        libelle: LIB_CRENEAU_WE[c.type] + ' ' + hh(r.d) + ' – ' + hh(r.f) + (c.ferie ? ' · ' + c.ferie : ''), role: r.role, roleTxt: LIB_ROLE_COURT_[r.role] || r.role, debut: r.d });
+    });
+  });
+  ordre.forEach(function (w) {
+    w.decl.sort(function (a, b) { return a.cle < b.cle ? -1 : a.cle > b.cle ? 1 : (a.nature === 'Nuit') - (b.nature === 'Nuit'); });
+  });
+  return ordre.sort(function (a, b) { return a.du < b.du ? -1 : 1; });
+}
+const LIB_ROLE_COURT_ = { POSTE: 'Posté', AST1: 'AST 1', AST2: 'AST 2', AST3: 'AST 3', STAG: 'Stagiaire' };
+
+/** Vue d'un week-end pour l'appli. */
+function vueWe_(ctx, w) {
+  const lignes = [];
+  w.decl.forEach(function (x) { x.lignes.forEach(function (l) { lignes.push(l); }); });
+  lignes.sort(function (a, b) { return a.cle < b.cle ? -1 : a.cle > b.cle ? 1 : a.debut - b.debut; });
+  return { id: w.id, garde: w.garde, couleur: ctx.d.gardes[w.garde].couleur, du: w.du, au: w.au,
+    jourCourt: JOURS_COURTS[jourSemaine(w.du)], jourNum: w.du.slice(8, 10), mois: moisCourt_(w.du),
+    libelle: 'Week-end · ' + plageWe_(w.du, w.au), plage: plageWe_(w.du, w.au), nb: lignes.length,
+    lignes: lignes.map(function (l) { return { date: l.date, libelle: l.libelle, role: l.role, roleTxt: l.roleTxt }; }) };
+}
+
+/** L'agent est-il déjà pris (ou indisponible) sur l'un des créneaux de ce week-end ? */
+function occupeSurWe_(ctx, nom, w) {
+  const k = cleNom(nom);
+  if (!ctx.parCle) { ctx.parCle = {}; ctx.planning.creneaux.forEach(function (c) { (ctx.parCle[c.cle] = ctx.parCle[c.cle] || []).push(c); }); }
+  return w.decl.some(function (x) {
+    if (indisponible_(ctx.d, nom, x.cle)) return true;
+    return x.creneaux.some(function (cw) {
+      return (ctx.parCle[cw.cle] || []).some(function (c) {
+        if (c.fin <= cw.debut || cw.fin <= c.debut) return false;
+        return rolesDe_(c, nom).some(function (r) { return r.role !== 'DISPO' && r.d < cw.fin && cw.debut < r.f; }) ||
+          (c.propositions || []).some(function (p) { return cleNom(p.nom) === k; });
+      });
+    });
+  });
+}
+
+/** Agent concerné : soi-même, ou un agent d'une garde qu'on gère. */
+function agentEchange_(ctx, absent) {
+  absent = nettoyer(absent || '') || ctx.nom;
+  const p = ctx.d.personnes[cleNom(absent)];
+  if (!p) throw new Error(absent + ' n\'est pas dans l\'effectif.');
+  if (cleNom(p.nom) !== cleNom(ctx.nom) && !peutGerer_(ctx, p.garde)) throw new Error('Tu ne peux faire un échange que pour toi, ou pour un agent de ta garde.');
+  return p;
+}
+function weekendTrouve_(ctx, nom, id) {
+  const w = weekendsDe_(ctx, nom).filter(function (x) { return x.id === id; })[0];
+  if (!w) throw new Error('Ce week-end n\'est plus dans le planning de ' + nomCourt(nom) + ', recharge la page.');
+  return w;
+}
+
+/** Agents d'une garde (pour le chef qui fait l'échange à la place d'un agent). */
+function apiEchangeAgents(jeton, garde) {
+  const ctx = contexte_(jeton);
+  garde = gardeValide_(ctx, garde);
+  exigerGestion_(ctx, garde);
+  return { garde: garde, agents: Object.keys(ctx.d.personnes).map(function (k) { return ctx.d.personnes[k]; })
+    .filter(function (p) { return p.garde === garde && p.disponible && !estIsp_(p); })
+    .sort(function (a, b) { return a.nom < b.nom ? -1 : 1; }).map(function (p) { return p.nom; }) };
+}
+
+/** Étape 1 : les week-ends de garde à venir de l'agent. */
+function apiEchangeWeekends(jeton, absent) {
+  const ctx = contexte_(jeton);
+  const p = agentEchange_(ctx, absent);
+  return { absent: p.nom, moi: cleNom(p.nom) === cleNom(ctx.nom), garde: p.garde,
+    weekends: weekendsDe_(ctx, p.nom).map(function (w) { return vueWe_(ctx, w); }) };
+}
+
+/** Étape 2 : agents des autres gardes, libres sur tout le week-end. */
+function apiEchangeCandidats(jeton, weId, absent) {
+  const ctx = contexte_(jeton);
+  const pa = agentEchange_(ctx, absent);
+  const w = weekendTrouve_(ctx, pa.nom, weId);
+  const egaux = [], autres = [];
+  Object.keys(ctx.d.personnes).sort().forEach(function (k) {
+    const p = ctx.d.personnes[k];
+    if (k === cleNom(pa.nom) || !p.disponible || !/^[1-4]$/.test(p.garde) || p.garde === w.garde || estIsp_(p) || !!p.stagiaire !== !!pa.stagiaire) return;
+    if (occupeSurWe_(ctx, p.nom, w)) return;
+    const manque = pa.stagiaire ? [] : competencesManquantes(pa, p);
+    if (!manque.length && (p.renseigne || pa.stagiaire)) egaux.push({ nom: p.nom, garde: p.garde, info: personneInfo_(ctx.d, p.nom), manque: [] });
+    else autres.push({ nom: p.nom, garde: p.garde, info: libGarde(p.garde) + ' · ' + (p.renseigne ? 'sans ' + manque.join(', ') : 'compétences non renseignées'), manque: manque });
+  });
+  return { absent: pa.nom, estStagiaire: !!pa.stagiaire, we: vueWe_(ctx, w), egaux: egaux, autres: autres };
+}
+
+/** Étape 3 : week-ends de garde du collègue où l'agent est libre (pour l'échange en retour). */
+function apiEchangeRetours(jeton, weId, absent, collegue) {
+  const ctx = contexte_(jeton);
+  const pa = agentEchange_(ctx, absent);
+  const w = weekendTrouve_(ctx, pa.nom, weId);
+  const pc = ctx.d.personnes[cleNom(collegue)];
+  if (!pc) throw new Error('Collègue inconnu.');
+  const manque = pa.stagiaire ? [] : competencesManquantes(pc, pa);
+  const retours = weekendsDe_(ctx, pc.nom).filter(function (x) { return x.garde !== w.garde && !occupeSurWe_(ctx, pa.nom, x); })
+    .map(function (x) { return vueWe_(ctx, x); });
+  return { absent: pa.nom, collegue: pc.nom, we: vueWe_(ctx, w), retours: retours, manque: manque };
+}
+
+/** Enregistre l'échange. data = {we, absent, remplacant, retour (id du week-end du collègue, ou '')}. */
+function apiEchangerWeekend(jeton, data) {
+  const lock = LockService.getDocumentLock();
+  if (!lock.tryLock(25000)) throw new Error('Le planning est occupé, réessaie dans quelques secondes.');
+  try {
+    let ctx = contexte_(jeton);
+    const pa = agentEchange_(ctx, data.absent);
+    const w = weekendTrouve_(ctx, pa.nom, data.we);
+    const pb = ctx.d.personnes[cleNom(data.remplacant)];
+    if (!pb || !pb.disponible) throw new Error('Remplaçant inconnu.');
+    if (pb.garde === w.garde) throw new Error('L\'échange de week-end se fait avec un agent d\'une autre garde. Dans ta garde, échange créneau par créneau.');
+    if (occupeSurWe_(ctx, pb.nom, w)) throw new Error(pb.nom + ' n\'est plus libre sur tout ce week-end, recharge la page.');
+    let w2 = null;
+    if (data.retour) {
+      w2 = weekendTrouve_(ctx, pb.nom, data.retour);
+      if (w2.garde === w.garde) throw new Error('Le week-end en retour doit être dans une autre garde.');
+      if (occupeSurWe_(ctx, pa.nom, w2)) throw new Error(pa.nom + ' n\'est pas libre sur le week-end en retour, recharge la page.');
+    }
+    const tag = TAG_ECHANGE + Date.now().toString(36);
+    const quand = Utilities.formatDate(new Date(), ctx.d.tz, 'dd/MM HH:mm');
+    const lignes = [], mois = [];
+    const ajouter = function (we, absent, rempl) {
+      we.decl.forEach(function (x) {
+        lignes.push([libelleDate(x.cle, x.ferie, we.garde), we.garde, x.nature, absent, rempl, '', '', tag + ' · via appli · ' + quand, '', ctx.nom, '']);
+        x.creneaux.forEach(function (c) { if (mois.indexOf(c.mois) < 0) mois.push(c.mois); });
+        if (mois.indexOf(x.cle.slice(0, 7)) < 0) mois.push(x.cle.slice(0, 7));
+      });
+    };
+    ajouter(w, pa.nom, pb.nom);
+    if (w2) ajouter(w2, pb.nom, pa.nom);
+    const sh = feuille(ctx.ss, ONGLET.REMP);
+    const premiere = Math.max(sh.getLastRow(), 1) + 1;
+    sh.getRange(premiere, 1, lignes.length, ENTETE_REMP.length).setNumberFormat('@').setValues(lignes);
+    demanderRecalcul_(mois, true);
+
+    ctx = contexte_(jeton);
+    const statuts = ctx.d.remplacements.filter(function (r) { return r.ligne >= premiere && r.ligne < premiere + lignes.length; })
+      .map(function (r) { return r.statut.join(' · '); });
+    const alerte = statuts.filter(function (s, i) { return /⚠|⛔/.test(s) && statuts.indexOf(s) === i; });
+    const vw = vueWe_(ctx, w), vw2 = w2 ? vueWe_(ctx, w2) : null;
+    const bloc = function (v, absent, rempl) {
+      return '<p><b>' + echapper_(libGarde(v.garde) + ' · week-end ' + v.plage) + '</b> : <b>' + echapper_(rempl) + '</b> remplace ' + echapper_(absent) + '<br>' +
+        v.lignes.map(function (l) { return echapper_(l.date + ' · ' + l.libelle + ' · ' + l.roleTxt); }).join('<br>') + '</p>';
+    };
+    notifier_(ctx, w2 ? [w.garde, w2.garde] : w.garde, '[Garde ' + w.garde + (w2 ? ' ↔ ' + w2.garde : '') + '] 🔁 Échange de week-end : ' + nomCourt(pa.nom) + (w2 ? ' ↔ ' : ' → ') + nomCourt(pb.nom),
+      bloc(vw, pa.nom, pb.nom) + (vw2 ? bloc(vw2, pb.nom, pa.nom) : '<p>Pas d\'échange en retour.</p>') +
+      '<p>Contrôle : ' + echapper_(alerte.length ? alerte.join(' · ') : '✅ compétences équivalentes') + '</p><p style="color:#777">Déclaré par ' + echapper_(ctx.nom) + ' via l\'appli.</p>');
+    return { ok: true, absent: pa.nom, remplacant: pb.nom, we: vw, retour: vw2, alertes: alerte, n: lignes.length };
+  } finally { lock.releaseLock(); }
+}
+
+/** Annule tout un échange de week-end (toutes ses lignes). */
+function apiAnnulerEchange(jeton, tag) {
+  const lock = LockService.getDocumentLock();
+  if (!lock.tryLock(25000)) throw new Error('Le planning est occupé, réessaie dans quelques secondes.');
+  try {
+    const ctx = contexte_(jeton);
+    const rs = ctx.d.remplacements.filter(function (r) { return tag && r.echange === tag; });
+    if (!rs.length) throw new Error('Cet échange n\'existe plus, recharge la page.');
+    const moi = rs.some(function (r) { return [r.par, r.titulaire, r.remplacant].some(function (n) { return cleNom(n) === cleNom(ctx.nom); }); });
+    if (!moi && !rs.some(function (r) { return peutGerer_(ctx, r.garde); })) throw new Error('Tu ne peux annuler que tes propres échanges.');
+    const sh = feuille(ctx.ss, ONGLET.REMP);
+    rs.map(function (r) { return r.ligne; }).sort(function (a, b) { return b - a; }).forEach(function (l) { sh.deleteRow(l); });
+    const mois = [], gardes = [];
+    rs.forEach(function (r) {
+      [r.cle.slice(0, 7), ajouterJours(r.cle, 2).slice(0, 7)].forEach(function (m) { if (mois.indexOf(m) < 0) mois.push(m); });
+      if (gardes.indexOf(r.garde) < 0) gardes.push(r.garde);
+    });
+    demanderRecalcul_(mois, true);
+    const a = rs[0];
+    notifier_(ctx, gardes, '[Garde ' + gardes.join(' ↔ ') + '] 🔁 Échange de week-end annulé : ' + nomCourt(a.titulaire) + ' / ' + nomCourt(a.remplacant),
+      '<p>L\'échange de week-end entre <b>' + echapper_(a.titulaire) + '</b> et <b>' + echapper_(a.remplacant) + '</b> est annulé : chacun reprend ses gardes.</p>' +
+      '<p style="color:#777">Annulé par ' + echapper_(ctx.nom) + '.</p>');
+    return { ok: true, n: rs.length };
+  } finally { lock.releaseLock(); }
+}
+
 /** Mes déclarations à venir (et celles des gardes que je gère). */
 function apiMesDeclarations(jeton) {
   const ctx = contexte_(jeton);
   const out = [];
   ctx.d.remplacements.forEach(function (r) {
     if (!r.cle || r.cle < ctx.aujourdhui) return;
-    const moi = cleNom(r.par) === cleNom(ctx.nom) || cleNom(r.titulaire) === cleNom(ctx.nom) || ((r.renfort || r.isp) && cleNom(r.remplacant) === cleNom(ctx.nom));
+    const moi = cleNom(r.par) === cleNom(ctx.nom) || cleNom(r.titulaire) === cleNom(ctx.nom) || ((r.renfort || r.isp || r.echange) && cleNom(r.remplacant) === cleNom(ctx.nom));
     if (!moi && !peutGerer_(ctx, r.garde)) return;
-    out.push({ ligne: r.ligne, cle: r.cle, garde: r.garde, date: libelleDate(r.cle, '', r.garde), creneau: LIB_TYPE[r.creneau] || '',
+    out.push({ ligne: r.ligne, cle: r.cle, garde: r.garde, date: libelleDate(r.cle, '', r.garde), creneau: LIB_TYPE[r.creneau] || '', echange: r.echange || '',
       absent: libelleAbsent_(r), remplacant: r.remplacant, renfort: !!r.renfort,
       horaire: r.de !== null ? hh(r.de) + ' – ' + hh(r.a) : '', statut: r.statut.join(' · '), moi: moi });
   });
@@ -652,7 +879,7 @@ function besoinsRenfort_(ctx, pourNom, gardeFiltre) {
     const j = jourSemaine(g.cle);
     const LIB = { AST1: 'AST 1', AST2: 'AST 2', AST3: 'AST 3', POSTE: 'garde postée' };
     return { id: g.id, garde: g.garde, couleur: ctx.d.gardes[g.garde].couleur, cle: g.cle,
-      jourCourt: JOURS_COURTS[j], jourNum: g.cle.slice(8, 10), mois: MOIS[Number(g.cle.slice(5, 7)) - 1].slice(0, 4).toLowerCase() + '.',
+      jourCourt: JOURS_COURTS[j], jourNum: g.cle.slice(8, 10), mois: moisCourt_(g.cle),
       libelle: (g.nature === 'Nuit' ? (g.weekend ? 'Week-end · nuit' : 'Nuit') : (g.ferie ? 'Férié · jour' : 'Week-end · jour')),
       ferie: g.ferie, horaire: hh(g.debut) + ' – ' + hh(g.fin),
       places: Object.keys(g.places).map(function (r) { return g.places[r] + ' place' + (g.places[r] > 1 ? 's' : '') + ' en ' + LIB[r]; }).join(' · '),
@@ -795,7 +1022,7 @@ function apiIsp(jeton, garde) {
   const creneaux = ctx.planning.creneaux.filter(function (c) { return c.garde === garde && c.cle >= ctx.aujourdhui && c.cle <= fin; }).map(function (c) {
     const j = jourSemaine(c.cle);
     return { id: c.garde + '|' + c.cle + '|' + c.type, cle: c.cle, jourCourt: JOURS_COURTS[j], jourNum: c.cle.slice(8, 10),
-      mois: MOIS[Number(c.cle.slice(5, 7)) - 1].slice(0, 4).toLowerCase() + '.',
+      mois: moisCourt_(c.cle),
       libelle: LIB_TYPE[c.type] + (c.ferie ? ' · ' + c.ferie : c.weekend ? ' · week-end' : ''), horaire: hh(c.debut) + ' – ' + hh(c.fin),
       presents: c.isp.map(function (x) {
         return { nom: x.nom, ligne: x.ligne || 0, defaut: !!x.defaut, moi: cleNom(x.nom) === cleNom(ctx.nom), partiel: (x.d > c.debut || x.f < c.fin) ? hh(x.d) + ' – ' + hh(x.f) : '' };
@@ -1483,7 +1710,9 @@ function apiAnnulerMouvement(jeton, ligne) {
 // ======================= Outils ===================================
 
 function notifier_(ctx, garde, sujet, html) {
-  const to = (ctx.d.gardes[garde] ? ctx.d.gardes[garde].notifications : []).slice();
+  const gardes = [].concat(garde), to = [];
+  gardes.forEach(function (g) { (ctx.d.gardes[g] ? ctx.d.gardes[g].notifications : []).forEach(function (m) { if (to.indexOf(m) < 0) to.push(m); }); });
+  garde = gardes.join(' et ');
   if (ctx.d.copieSuperAdmin) ctx.d.emailsSuperAdmin.forEach(function (m) { if (to.indexOf(m) < 0) to.push(m); });
   if (!to.length) return;
   try {

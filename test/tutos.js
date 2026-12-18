@@ -150,6 +150,18 @@ vrais.forEach(n => n.split(/[\s-]+/).forEach(m => { if (m.length > 2 && interdit
   await page.evaluate(() => equipe('1', 'reglages')); await shot('c12-reglages', true);
   await page.evaluate(() => equipe('1', 'journal')); await shot('c13-journal');
   await page.evaluate(() => ispEcran('1')); await shot('c14-isp-chef');
+
+  // Échange de week-end (à la fin : il modifie le planning)
+  await ouvrir('membre');
+  await clic('Échanger un week-end'); await page.waitForTimeout(300);
+  await page.locator('.carte.garde').nth(0).click(); await page.waitForTimeout(200); await shot('e01-echange-weekend', true);
+  await clic('Suivant · qui le prend'); await page.waitForTimeout(400); await shot('e02-echange-qui', true);
+  await page.locator('.choix button').first().click(); await page.waitForTimeout(200);
+  await clic('Suivant · son week-end'); await page.waitForTimeout(400);
+  await page.locator('.carte.garde').nth(1).click(); await page.waitForTimeout(200); await shot('e03-echange-retour', true);
+  await clic('Suivant · vérifier'); await page.waitForTimeout(300); await shot('e04-echange-recap', true);
+  await clic('Valider l\'échange'); await page.waitForTimeout(600); await shot('e05-echange-ok');
+  await page.evaluate(() => mesDeclarations()); await shot('e06-echange-declarations', true);
   await browser.close();
   console.log(erreurs.length ? 'ERREURS :\n' + erreurs.join('\n') : 'Captures OK, aucun vrai nom (' + interdits.length + ' mots contrôlés)');
 })().catch(e => { console.error(e.message); process.exit(1); });

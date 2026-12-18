@@ -107,6 +107,7 @@ Ensuite :
 ```bash
 node test/scenario.js
 node test/effectif.js   # tout dans Effectif : passage, trinômes, réglages, changement de garde
+node test/echange.js    # échange de week-end entre deux gardes
 node test/captures.js /chemin/sortie   # nécessite Playwright
 node test/tutos.js /chemin/sortie    # captures des tutos, équipe fictive (refuse toute image contenant un vrai nom)
 GARDE=1 node test/apercu.js /chemin/sortie "Janvier 2027"   # aperçu du tableur de la garde 1 (hors dépôt : contient des noms)
