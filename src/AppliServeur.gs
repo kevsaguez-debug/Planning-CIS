@@ -265,6 +265,7 @@ function urlAide_(d) { return d.urlAccueil ? d.urlAccueil.replace(/\/?(index\.ht
 
 function apiAccueil(jeton) {
   const ctx = contexte_(jeton);
+  marquerOuverture_(ctx);
   const p = ctx.personne;
   return {
     nom: ctx.nom, prenom: ctx.nom.split(' ').filter(function (w) { return w !== w.toUpperCase(); }).join(' ') || ctx.nom,
@@ -1483,10 +1484,51 @@ function quitterGardeEffectif_(ss, d, p) {
 /** Lien personnel d'un agent pour le lui envoyer (nouveau = révoque l'ancien). */
 function apiLienAgent(jeton, nom, nouveau) {
   const ctx = contexte_(jeton);
-  const p = agentGerable_(ctx, nom);
+  // Un super admin hors Effectif (rare) a quand même un lien.
+  const p = (ctx.superAdmin && !ctx.d.personnes[cleNom(nom)] && membresAppli_(ctx.d).some(function (m) { return cleNom(m.nom) === cleNom(nom); }))
+    ? { nom: nettoyer(nom), garde: '' } : agentGerable_(ctx, nom);
   const lien = lienDe_(ctx.d, p.nom, !!nouveau);
   if (nouveau) journaliser(ctx.ss, ctx.nom, p.garde, p.nom, 'Nouveau lien personnel (l\'ancien ne marche plus)');
   return { nom: p.nom, lien: lien, prenom: p.nom.split(' ').filter(function (w) { return w !== w.toUpperCase(); }).join(' ') };
+}
+
+// ===================== Liens de l'appli (envoi en série) =====================
+// On note seulement le JOUR de la première ouverture de l'appli (pas de suivi d'activité).
+const PROP_OUVERT = 'OUVERT_';
+const PROP_OUVERT_DEPUIS = 'OUVERT_DEPUIS';
+
+function marquerOuverture_(ctx) {
+  try {
+    const props = PropertiesService.getScriptProperties();
+    const k = PROP_OUVERT + cleNom(ctx.nom);
+    if (props.getProperty(k)) return;
+    props.setProperty(k, ctx.aujourdhui);
+    if (!props.getProperty(PROP_OUVERT_DEPUIS)) props.setProperty(PROP_OUVERT_DEPUIS, ctx.aujourdhui);
+  } catch (e) { /* jamais bloquant */ }
+}
+
+/** Liste des personnes d'une garde avec « a déjà ouvert l'appli » (chefs : leur garde ; super admin : toutes + « Autres »). */
+function apiLiens(jeton, garde) {
+  const ctx = contexte_(jeton);
+  if (!ctx.superAdmin && !ctx.gere.length) throw new Error('Réservé aux chefs de garde, adjoints et super admins.');
+  const d = ctx.d;
+  const actives = gardesActives(d);
+  const gardeDe_ = function (nom) { const p = d.personnes[cleNom(nom)]; return p && actives.indexOf(p.garde) >= 0 ? p.garde : 'HG'; };
+  const membres = membresAppli_(d).map(function (m) { return { nom: m.nom, garde: gardeDe_(m.nom) }; });
+  const gardes = actives.filter(function (g) { return peutGerer_(ctx, g); });
+  const horsGarde = ctx.superAdmin && membres.some(function (m) { return m.garde === 'HG'; });
+  let g = String(garde || '');
+  if (!(gardes.indexOf(g) >= 0 || (g === 'HG' && horsGarde))) g = gardes.indexOf(ctx.gardeDefaut) >= 0 ? ctx.gardeDefaut : (gardes[0] || 'HG');
+  const props = PropertiesService.getScriptProperties();
+  const depuis = props.getProperty(PROP_OUVERT_DEPUIS) || ctx.aujourdhui;
+  const agents = membres.filter(function (m) { return m.garde === g; }).map(function (m) {
+    const p = d.personnes[cleNom(m.nom)];
+    return { nom: m.nom, ouvert: !!props.getProperty(PROP_OUVERT + cleNom(m.nom)),
+      sous: p ? [p.grade, p.stagiaire ? 'Stagiaire' : ''].filter(Boolean).join(' · ') : 'Super admin' };
+  }).sort(function (a, b) { return a.nom.localeCompare(b.nom, 'fr'); });
+  return { garde: g, gardes: gardes, horsGarde: horsGarde, libelle: g === 'HG' ? 'Autres (hors garde)' : 'Garde ' + g,
+    couleur: g === 'HG' ? '#5c5853' : d.gardes[g].couleur, agents: agents,
+    nbOuverts: agents.filter(function (a) { return a.ouvert; }).length, depuis: depuis.split('-').reverse().join('/') };
 }
 
 /**

@@ -150,6 +150,8 @@ vrais.forEach(n => n.split(/[\s-]+/).forEach(m => { if (m.length > 2 && interdit
   await page.evaluate(() => equipe('1', 'reglages')); await shot('c12-reglages', true);
   await page.evaluate(() => equipe('1', 'journal')); await shot('c13-journal');
   await page.evaluate(() => ispEcran('1')); await shot('c14-isp-chef');
+  await ouvrir('chef'); await page.evaluate(() => liens('1')); await page.waitForTimeout(300); await shot('c15-liens', true);
+  await page.locator('.choix button').first().click(); await page.waitForTimeout(300); await shot('c16-lien-serie');
 
   // Échange de week-end (à la fin : il modifie le planning)
   await ouvrir('membre');

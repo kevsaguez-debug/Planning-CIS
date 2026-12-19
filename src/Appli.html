@@ -191,7 +191,8 @@
         '<div class="grille2"><button class="btn btn-blanc" onclick="renforts()">➕ Renforts' + (a.nbBesoins ? '<span class="pastille-n" style="background:var(--rouge,#a51d1d);color:#fff">' + a.nbBesoins + '</span>' : '') + '</button>' +
         '<button class="btn btn-blanc" onclick="mesDeclarations()">Mes déclarations</button></div>' +
         (gere ? '<div class="grille2"><button class="btn btn-noir" onclick="tableau(null)">Tableau de bord' + (a.nbAValider ? '<span class="pastille-n">' + a.nbAValider + '</span>' : '') + '</button>' +
-          '<button class="btn btn-noir" onclick="equipe(null)">Mon équipe</button></div>' : '') +
+          '<button class="btn btn-noir" onclick="equipe(null)">Mon équipe</button></div>' +
+          '<button class="btn btn-noir" onclick="liens(null)">🔗 Liens de l\'appli</button>' : '') +
         (a.isp ? '<button class="btn btn-blanc" onclick="ispEcran(null)">🩺 Mes disponibilités ISP</button>' : '') +
         (a.urlAgenda ? '<button class="btn btn-blanc" onclick="agenda()">📅 Mes gardes dans mon agenda</button>' : '') +
         (a.urlPlanning ? '<a class="lien" href="' + esc(a.urlPlanning) + '" target="_blank">' + esc(a.libTableur || 'Ouvrir le tableur') + '</a>' : '') +
@@ -986,24 +987,71 @@
       app.innerHTML = h;
     });
   }
-  function lienAgent(nom, nouveau) {
+  function lienAgent(nom, nouveau, depuisListe) {
     if (nouveau && !confirm('Créer un nouveau lien pour ' + nom + ' ? L\'ancien ne marchera plus (appli et agenda à réinstaller).')) return;
+    if (!nouveau) S.lienListe = !!depuisListe;
     charge();
     api('apiLienAgent', [nom, nouveau], function (r) {
       S.lien = r;
       var texte = 'Bonjour ' + (r.prenom || '') + ', voici ton lien personnel pour l\'appli des gardes du CIS Pont-de-Veyle. Ouvre-le dans Safari (iPhone) ou Chrome, puis ajoute-le à l\'écran d\'accueil. Ne le partage pas : ' + r.lien;
       S.lienTexte = texte;
-      var h = entete('Lien de ' + court(r.nom), 'fiche(' + js(r.nom) + ')') + '<div class="section">' +
-        '<div class="carte" style="line-height:1.45">Ce lien est <b>son identité</b> dans l\'appli. Envoie-le-lui en message privé, jamais dans un groupe.</div>' +
+      var retour = S.lienListe ? 'dessinerLiens()' : 'fiche(' + js(r.nom) + ')';
+      var ordre = S.lienListe && S.liens ? S.liens.agents.map(function (a) { return a.nom; }) : [];
+      var suivant = ordre[ordre.indexOf(r.nom) + 1];
+      var env = envoyes()[r.nom];
+      var h = entete('Lien de ' + court(r.nom), retour) + '<div class="section">' +
+        '<div class="carte" style="line-height:1.45">Ce lien est <b>son identité</b> dans l\'appli. Envoie-le-lui en message privé, jamais dans un groupe.' +
+        (env ? '<div class="ok2">📤 Déjà envoyé depuis ce téléphone le ' + esc(env) + '</div>' : '') + '</div>' +
         (navigator.share ? '<button class="btn btn-rouge" onclick="partagerLien()">Envoyer (SMS, WhatsApp…)</button>' : '') +
-        '<a class="btn ' + (navigator.share ? 'btn-blanc' : 'btn-rouge') + '" href="sms:?&body=' + encodeURIComponent(texte) + '">Envoyer par SMS</a>' +
-        '<button class="btn btn-blanc" onclick="copier(\'lienPerso\')">Copier le lien</button>' +
+        '<a class="btn ' + (navigator.share ? 'btn-blanc' : 'btn-rouge') + '" href="sms:?&body=' + encodeURIComponent(texte) + '" onclick="noterEnvoi()">Envoyer par SMS</a>' +
+        '<button class="btn btn-blanc" onclick="noterEnvoi();copier(\'lienPerso\')">Copier le lien</button>' +
         '<input type="text" id="lienPerso" readonly value="' + esc(r.lien) + '" style="font-size:13px">' +
-        '<button class="lien" style="color:var(--koT)" onclick="lienAgent(' + js(r.nom) + ',true)">Lien perdu ou partagé ? Créer un nouveau lien</button></div>';
+        '<button class="lien" style="color:var(--koT)" onclick="lienAgent(' + js(r.nom) + ',true)">Lien perdu ou partagé ? Créer un nouveau lien</button></div>' +
+        (S.lienListe ? '<div class="bas">' + (suivant ? '<button class="btn btn-noir" onclick="lienAgent(' + js(suivant) + ',false,true)">Suivant : ' + esc(court(suivant)) + ' ›</button>' : '') +
+          '<button class="btn btn-blanc" onclick="dessinerLiens()">Retour à la liste</button></div>' : '');
       app.innerHTML = h;
+      window.scrollTo(0, 0);
     });
   }
-  function partagerLien() { navigator.share({ text: S.lienTexte }).catch(function () {}); }
+  function partagerLien() { noterEnvoi(); navigator.share({ text: S.lienTexte }).catch(function () {}); }
+  // Mémo local (ce téléphone seulement) des liens déjà envoyés, pour l'envoi en série.
+  function envoyes() { try { return JSON.parse(localStorage.getItem('liensEnvoyes') || '{}'); } catch (e) { return S.envoyesMem || {}; } }
+  function noterEnvoi() {
+    if (!S.lien) return;
+    var o = envoyes(), dt = new Date();
+    o[S.lien.nom] = ('0' + dt.getDate()).slice(-2) + '/' + ('0' + (dt.getMonth() + 1)).slice(-2);
+    S.envoyesMem = o;
+    try { localStorage.setItem('liensEnvoyes', JSON.stringify(o)); } catch (e) {}
+  }
+
+  // ---------- Liens de l'appli : liste par garde, envoi en série ----------
+  function liens(garde) {
+    charge();
+    api('apiLiens', [garde], function (q) { S.liens = q; dessinerLiens(); window.scrollTo(0, 0); });
+  }
+  function dessinerLiens() {
+    var q = S.liens, env = envoyes();
+    var h = '<header class="noir" style="border-bottom:5px solid ' + esc(q.couleur) + '"><div class="ligne1"><button class="retour" aria-label="Retour" onclick="accueil()">' + ICONE.retour + '</button>' +
+      '<div><div style="font-size:13px;opacity:.8">' + esc(q.libelle) + '</div><h1 class="cond" style="font-size:22px">Liens de l\'appli</h1></div></div></header>';
+    var extra = q.horsGarde ? '<button class="puce' + (q.garde === 'HG' ? ' on' : '') + '" style="' + (q.garde === 'HG' ? 'background:#5c5853' : '') + '" onclick="liens(\'HG\')">Autres</button>' : '';
+    h += '<div class="section">' + puces(q.gardes, q.garde, 'liens', extra);
+    h += '<div class="carte det" style="font-size:14px;line-height:1.45">Touche un nom pour lui envoyer <b>son</b> lien en message privé, puis <b>Suivant</b> pour passer au suivant.<br>' +
+      '<b>' + q.nbOuverts + ' / ' + q.agents.length + '</b> ont ouvert l\'appli depuis le ' + esc(q.depuis) + '.</div>';
+    var groupes = [['Pas encore vu dans l\'appli', q.agents.filter(function (a) { return !a.ouvert; })], ['Ont ouvert l\'appli', q.agents.filter(function (a) { return a.ouvert; })]];
+    groupes.forEach(function (gr) {
+      if (!gr[1].length) return;
+      h += '<div class="etiquette">' + gr[0] + ' · ' + gr[1].length + '</div><div class="choix">' + gr[1].map(function (a) {
+        return '<button onclick="lienAgent(' + js(a.nom) + ',false,true)"><span class="titre"><b>' + esc(a.nom) + '</b>' +
+          (a.sous ? '<small>' + esc(a.sous) + '</small>' : '') +
+          '<small style="color:' + (a.ouvert ? '#137333' : '#8a5300') + '">' + (a.ouvert ? '✓ a ouvert l\'appli' : 'pas encore vu') +
+          (env[a.nom] ? ' · 📤 envoyé le ' + esc(env[a.nom]) : '') + '</small></span>' + ICONE.suivant + '</button>';
+      }).join('') + '</div>';
+    });
+    if (!q.agents.length) h += '<div class="carte vide">Personne.</div>';
+    app.innerHTML = h + '</div><div style="height:24px"></div>';
+    // Ordre du « Suivant » = ordre affiché
+    S.liens.agents = groupes[0][1].concat(groupes[1][1]);
+  }
 
   // ----- Trinômes -----
   function vueTrinomes(q) {
