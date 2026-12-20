@@ -4,7 +4,7 @@
 <base target="_top">
 <meta charset="utf-8">
 <meta name="theme-color" content="#a51d1d">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@600;700&family=Barlow:wght@400;500;600;700&display=swap">
 <style>
   :root { --rouge:#a51d1d; --fond:#f4f2ee; --texte:#1f1f1f; --doux:#5c5853; --ligne:#e4e0da;
           --ast1:#1a56b8; --ast2:#3b78d8; --ast3:#6b8fd6; --poste:#f6c445; --stag:#2e8b45;
@@ -62,6 +62,8 @@
   .bloc .lab b { font-family:'Barlow Semi Condensed',sans-serif; font-size:17px; line-height:1.05; }
   .bloc .lab small { font-size:12px; margin-top:3px; }
   .bloc .noms { flex-grow:1; padding:8px 14px; display:flex; flex-direction:column; gap:4px; font-weight:500; }
+  .moi { font-weight:700; background:rgba(255,226,60,.6); border-radius:4px; padding:0 3px; margin:0 -3px; }
+  .l-absent .moi { background:none; }
   .l-remplace { background:#fbd0a6; margin:0 -8px; padding:2px 8px; border-radius:8px; }
   .l-partiel { background:#fde6cf; margin:0 -8px; padding:3px 8px; border-radius:8px; display:flex; flex-direction:column; }
   .l-absent { background:#d93025; color:#fff; margin:0 -8px; padding:2px 8px; border-radius:8px; font-weight:600; }
@@ -143,6 +145,9 @@
     return '<header class="blanc"><button class="retour" aria-label="Retour" onclick="' + retour + '">' + ICONE.retour + '</button>' +
       '<div style="min-width:0">' + (sous ? '<div style="font-size:13px;color:var(--doux)">' + esc(sous) + '</div>' : '') + '<h1 class="cond" style="font-size:22px">' + esc(titre) + '</h1></div></header>';
   }
+  // Son propre nom ressort en gras dans les plannings.
+  function estMoi(nom) { var n = S.accueil && S.accueil.nom; return !!n && String(nom).replace(/\s+/g, ' ').trim().toLowerCase() === String(n).replace(/\s+/g, ' ').trim().toLowerCase(); }
+  function nomAffiche(nom, texte) { return estMoi(nom) ? '<span class="moi">' + esc(texte === undefined ? nom : texte) + '</span>' : esc(texte === undefined ? nom : texte); }
   function pastille(g, couleur) { return '<span class="pastille" style="background:' + esc(couleur) + '">G' + esc(g) + '</span>'; }
   function couleurDe(g) { var a = (S.accueil && S.accueil.actives) || []; for (var i = 0; i < a.length; i++) if (a[i].id === g) return a[i].couleur; return '#5c5853'; }
   /** Puces de choix de garde : liste d'ids, garde actuelle, fonction appelée avec l'id. */
@@ -398,8 +403,8 @@
       h += '<div class="bloc" style="background:' + col[1] + '"><div class="lab" style="background:' + col[0] + ';color:' + col[2] + '"><b>' + esc(b.titre) + '</b>' + (b.sous ? '<small>' + esc(b.sous) + '</small>' : '') + '</div><div class="noms">';
       if (!b.lignes.length) h += '<span class="det">—</span>';
       b.lignes.forEach(function (l) {
-        if (l.sous) h += '<span class="l-' + l.etat + '">' + l.sous.map(function (s) { return '<span>' + esc(s.texte) + ' <span class="det">' + esc(s.detail) + '</span></span>'; }).join('') + '</span>';
-        else h += '<span class="l-' + l.etat + '">' + (l.etat === 'absent' ? '⛔ ' : '') + esc(l.texte) + (l.detail ? ' <span class="det">' + esc(l.detail) + '</span>' : '') + '</span>';
+        if (l.sous) h += '<span class="l-' + l.etat + '">' + l.sous.map(function (s) { return '<span>' + nomAffiche(s.texte) + ' <span class="det">' + esc(s.detail) + '</span></span>'; }).join('') + '</span>';
+        else h += '<span class="l-' + l.etat + '">' + (l.etat === 'absent' ? '⛔ ' : '') + nomAffiche(l.texte) + (l.detail ? ' <span class="det">' + esc(l.detail) + '</span>' : '') + '</span>';
       });
       h += '</div></div>';
     });
@@ -731,8 +736,8 @@
         c.blocs.forEach(function (b) {
           if (b.code === 'STAG' && !b.lignes.length) return;
           h += '<b>' + lib[b.code] + '</b><span>' + b.lignes.map(function (l) {
-            var t = l.sous ? l.sous.map(function (x) { return court(x.texte); }).join(' / ') : (l.etat === 'libre' ? 'place libre' : court(l.texte));
-            return '<span class="l-' + esc(l.etat) + '" style="margin:0 4px 0 0;padding:0 5px">' + (l.etat === 'absent' ? '⛔ ' : l.etat === 'renfort' ? '➕ ' : l.etat === 'propose' ? '⏳ ' : '') + esc(t) + '</span>';
+            var t = l.sous ? l.sous.map(function (x) { return nomAffiche(x.texte, court(x.texte)); }).join(' / ') : (l.etat === 'libre' ? 'place libre' : nomAffiche(l.texte, court(l.texte)));
+            return '<span class="l-' + esc(l.etat) + '" style="margin:0 4px 0 0;padding:0 5px">' + (l.etat === 'absent' ? '⛔ ' : l.etat === 'renfort' ? '➕ ' : l.etat === 'propose' ? '⏳ ' : '') + t + '</span>';
           }).join('') + '</span>';
         });
         h += '<span class="eng" style="background:' + fond[c.engins.niveau] + '">' + esc(c.engins.texte) + '</span></div>';

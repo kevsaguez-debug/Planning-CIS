@@ -121,6 +121,8 @@ vrais.forEach(n => n.split(/[\s-]+/).forEach(m => { if (m.length > 2 && interdit
   await page.locator('.carte.garde').nth(0).click(); await page.waitForTimeout(400); await shot('a03-remplacants', true);
   await page.locator('.choix button').first().click(); await page.waitForTimeout(200);
   await page.getByText('Une partie').click(); await page.waitForTimeout(200); await shot('a04-partiel');
+  await ouvrir('membre'); await page.evaluate(() => etat('2027-01-13', '1')); await shot('a12-etat-nom-en-gras');
+  await page.evaluate(() => planningMois('1', '2027-01')); await shot('a13-mois-nom-en-gras');
   await ouvrir('agent'); await page.evaluate(() => mesDeclarations()); await shot('a05-mes-declarations');
   await page.evaluate(() => etat(null, null)); await shot('a06-etat-garde');
   await page.evaluate(() => planningMois(null, '2027-01')); await shot('a07-planning-mois');
