@@ -188,7 +188,7 @@
         (a.garde && !a.isp ? '<button class="btn btn-blanc" onclick="echange(null)">🔁 Échanger un week-end</button>' : '') +
         (a.actives.length ? '<div class="grille2"><button class="btn btn-blanc" onclick="etat(null,null)">État de la garde</button>' +
           '<button class="btn btn-blanc" onclick="planningMois(null,null)">Planning du mois</button></div>' : '') +
-        '<div class="grille2"><button class="btn btn-blanc" onclick="renforts()">➕ Renforts' + (a.nbBesoins ? '<span class="pastille-n" style="background:var(--rouge,#a51d1d);color:#fff">' + a.nbBesoins + '</span>' : '') + '</button>' +
+        '<div class="grille2"><button class="btn btn-blanc" onclick="renforts()">➕ Renforts' + (a.nbBesoins + (a.nbDemandes || 0) ? '<span class="pastille-n" style="background:var(--rouge,#a51d1d);color:#fff">' + (a.nbBesoins + (a.nbDemandes || 0)) + '</span>' : '') + '</button>' +
         '<button class="btn btn-blanc" onclick="mesDeclarations()">Mes déclarations</button></div>' +
         (gere ? '<div class="grille2"><button class="btn btn-noir" onclick="tableau(null)">Tableau de bord' + (a.nbAValider ? '<span class="pastille-n">' + a.nbAValider + '</span>' : '') + '</button>' +
           '<button class="btn btn-noir" onclick="equipe(null)">Mon équipe</button></div>' +
@@ -460,6 +460,11 @@
       return '<button class="' + (d.remplacant === p.nom ? 'actif' : '') + '" onclick="choisirRemplacant(' + js(p.nom) + ')">' +
         '<span class="titre"><b>' + esc(p.nom) + '</b><small' + (egal ? '' : ' style="color:#8a5300"') + '>' + esc(p.info) + '</small></span>' + (egal && !c.estStagiaire ? '<span class="egal">Égal</span>' : '') + '</button>';
     };
+    // L'agent ne laisse jamais une case vide : il demande (en tête de liste) et garde sa garde tant qu'il n'a pas choisi.
+    var peutDemander = !d.pourAutrui && !c.estStagiaire;
+    if (peutDemander) h += '<button class="' + (d.remplacant === DEMANDE ? 'actif' : '') + '" onclick="choisirRemplacant(DEMANDE)"><span class="titre"><b>📣 Pas encore de remplaçant : demander</b><small>' +
+        'Les agents libres répondent « Moi » dans l\'appli, puis tu choisis. Tu restes sur la garde d\'ici là.</small></span></button>' +
+      '<div class="groupe" style="border-top:1px solid #f0ede8;color:var(--texte)">Ou tu as déjà ton remplaçant :</div>';
     if (c.egaux.length && !c.estStagiaire) h += '<div class="groupe" style="color:#137333">Mêmes compétences</div>';
     h += c.egaux.map(function (p) { return ligne(p, true); }).join('');
     if (c.autres.length) h += '<div class="groupe" style="color:#8a5300;border-top:1px solid #f0ede8">Moins qualifiés</div>' + c.autres.map(function (p) { return ligne(p, false); }).join('');
@@ -468,9 +473,17 @@
         return '<button class="' + (d.remplacant === p.nom ? 'actif' : '') + '" onclick="choisirRemplacant(' + js(p.nom) + ')">' +
           '<span class="titre"><b>' + esc(p.nom) + '</b><small style="color:#5b3fa8">' + esc(p.info) + '</small></span><span class="egal" style="background:#5b3fa8">Échange</span></button>';
       }).join('');
-    h += '<button class="' + (d.remplacant === '' ? 'actif' : '') + '" onclick="choisirRemplacant(\'\')"><span class="titre"><b>' + (c.estStagiaire ? 'Personne' : 'Pas encore trouvé') + '</b><small>' +
+    if (peutDemander) h += '</div></div>'; // l'option « Demander » est en tête de liste
+    else h += '<button class="' + (d.remplacant === '' ? 'actif' : '') + '" onclick="choisirRemplacant(\'\')"><span class="titre"><b>' + (c.estStagiaire ? 'Personne' : 'Pas encore trouvé') + '</b><small>' +
       (c.estStagiaire ? 'Pas de remplacement obligatoire' : 'L\'absence est notée, la case passe en rouge') + '</small></span></button></div></div>';
     var pret = d.remplacant !== undefined && (!d.partiel || d.fin > d.debut);
+    if (d.remplacant === DEMANDE) {
+      h += '<div class="bas" style="background:#fff;border-top:1px solid var(--ligne);margin-top:16px">' +
+        (pret ? '<div class="det" style="font-size:14px">📣 Demande pour ' + esc(g.dateTxt) + ' ' + esc(d.partiel ? hh(d.debut) + ' – ' + hh(d.fin) : g.horaire) + ' · personne n\'est prévenu par e-mail</div>' : '') +
+        '<button class="btn btn-rouge" ' + (pret ? 'onclick="validerDemande()"' : 'disabled') + '>Ouvrir ma demande</button></div>';
+      app.innerHTML = h;
+      return;
+    }
     h += '<div class="bas" style="background:#fff;border-top:1px solid var(--ligne);margin-top:16px">' +
       (pret ? '<div class="det" style="font-size:14px">' + (d.remplacant && (c.echanges || []).some(function (x) { return x.nom === d.remplacant; }) ? '🔄 ' + esc(court(c.absent)) + ' et ' + esc(court(d.remplacant)) + ' échangent leurs places'
         : d.remplacant ? esc(d.remplacant) + ' remplace ' + esc(court(c.absent)) : esc(court(c.absent)) + ' absent, sans remplaçant') + ' · ' + esc(g.dateTxt) + ' ' + esc(d.partiel ? hh(d.debut) + ' – ' + hh(d.fin) : g.horaire) + '</div>' : '') +
@@ -480,7 +493,10 @@
   function valider() {
     var d = S.decl;
     charge('Enregistrement…');
-    api('apiDeclarer', [{ id: d.garde.id, absent: d.pourAutrui ? d.cand.absent : null, remplacant: d.remplacant, debut: d.partiel ? d.debut : null, fin: d.partiel ? d.fin : null }], function (r) {
+    api('apiDeclarer', [{ id: d.garde.id, absent: d.pourAutrui ? d.cand.absent : null, remplacant: d.remplacant, debut: d.partiel ? d.debut : null, fin: d.partiel ? d.fin : null }], afficherResultat);
+  }
+  function afficherResultat(r) {
+    {
       var ok = r.niveau === 'ok';
       var h = '<div class="section centre" style="padding-top:64px"><div class="rond" style="background:' + (ok ? '#137333' : r.niveau === 'ko' ? '#d93025' : '#c27c0e') + '">' + (ok ? ICONE.ok : ICONE.attention) + '</div>' +
         '<h1 class="cond" style="font-size:30px;margin-top:10px">' + (ok ? 'C\'est enregistré' : 'Enregistré, mais attention') + '</h1>' +
@@ -492,16 +508,73 @@
         '<div class="det">' + esc(r.statut) + '</div><div class="det">Le chef de garde est prévenu par e-mail.</div></div></div>' +
         '<div class="bas"><button class="btn btn-rouge" onclick="accueil()">Retour à l\'accueil</button><button class="lien" onclick="etat(' + js(r.cle) + ',' + js(r.garde) + ')">Voir l\'état de la garde</button></div>';
       app.innerHTML = h;
-    });
+      window.scrollTo(0, 0);
+    }
+  }
+
+  // ---------- Demandes de remplacement ----------
+  var DEMANDE = '📣';
+  function validerDemande() {
+    var d = S.decl;
+    charge('Enregistrement…');
+    api('apiDemander', [{ id: d.garde.id, debut: d.partiel ? d.debut : null, fin: d.partiel ? d.fin : null }], function (v) { ecranDemande(v, true); });
+  }
+  // Partage de la demande dans le groupe WhatsApp (ou autre) : c'est l'agent qui prévient, pas l'appli.
+  function ecranDemande(v, nouvelle) {
+    S.demTexte = v.texte;
+    var h = (nouvelle ? '<div class="section centre" style="padding-top:48px"><div class="rond" style="background:#137333">' + ICONE.ok + '</div>' +
+        '<h1 class="cond" style="font-size:28px;margin-top:10px">Ta demande est ouverte</h1>' +
+        '<p style="margin:0;font-size:16px;line-height:1.4">Tu restes sur la garde jusqu\'à ce que tu choisisses ton remplaçant.</p></div>'
+      : entete('Partager ma demande', 'mesDeclarations()')) +
+      '<div class="section"><div class="etiquette">Préviens le groupe « Remplacements »</div>' +
+      '<div class="carte" style="font-size:15px;line-height:1.45;white-space:pre-wrap">' + esc(v.texte) + '</div>' +
+      '<a class="btn btn-rouge" href="https://wa.me/?text=' + encodeURIComponent(v.texte) + '" target="_blank" rel="noopener">Partager dans WhatsApp</a>' +
+      (navigator.share ? '<button class="btn btn-blanc" onclick="navigator.share({ text: S.demTexte }).catch(function () {})">Autre appli (SMS…)</button>' : '') +
+      '<button class="btn btn-blanc" onclick="copier(\'demTexte\')">Copier le message</button><input type="text" id="demTexte" readonly value="' + esc(v.texte) + '" style="position:absolute;left:-9999px" aria-hidden="true">' +
+      '<div class="carte det" style="font-size:14px;line-height:1.45">Les volontaires apparaissent dans <b>Mes déclarations</b> : tu choisis, et c\'est seulement là que le chef de garde reçoit l\'e-mail.</div></div>' +
+      '<div class="bas"><button class="btn btn-blanc" onclick="' + (nouvelle ? 'accueil()' : 'mesDeclarations()') + '">' + (nouvelle ? 'Retour à l\'accueil' : 'Retour') + '</button></div>';
+    app.innerHTML = h;
+    window.scrollTo(0, 0);
+  }
+  function carteDemande(v, i) {
+    var h = '<div class="carte" style="display:flex;flex-direction:column;gap:8px;border-left:5px solid ' + esc(v.couleur) + '">' +
+      '<b>📣 Ta demande · ' + esc(v.quand) + '</b><span class="det">' + esc(v.roles) + ' · garde ' + esc(v.garde) + ' · tu restes sur la garde tant que tu n\'as pas choisi</span>';
+    if (!v.volontaires.length) h += '<span class="det" style="color:#8a5300">Pas encore de volontaire.</span>';
+    else h += '<div class="etiquette" style="margin:4px 0 0">' + v.volontaires.length + ' volontaire' + (v.volontaires.length > 1 ? 's' : '') + ' · choisis</div><div class="choix">' +
+      v.volontaires.map(function (p, k) {
+        return '<button ' + (p.libre ? 'onclick="choisirVolontaire(' + i + ',' + k + ')"' : 'disabled style="opacity:.55"') + '><span class="titre"><b>' + esc(p.nom) + '</b><small' + (p.egal ? '' : ' style="color:#8a5300"') + '>' + esc(p.info) + '</small></span>' +
+          (p.egal ? '<span class="egal">Égal</span>' : '') + '</button>';
+      }).join('') + '</div>';
+    return h + '<div class="grille2"><button class="btn btn-blanc btn-petit" onclick="ecranDemande(S.mesDem[' + i + '], false)">Partager à nouveau</button>' +
+      '<button class="btn btn-blanc btn-petit" onclick="annulerDemande(' + i + ')">Retirer ma demande</button></div></div>';
+  }
+  function choisirVolontaire(i, k) {
+    var v = S.mesDem[i], p = v.volontaires[k];
+    if (!confirm(p.nom + ' te remplace ' + v.quand + ' ?\nLe chef de garde est prévenu par e-mail.')) return;
+    charge('Enregistrement…');
+    api('apiChoisirDemande', [v.num, p.nom], afficherResultat);
+  }
+  function annulerDemande(i) {
+    if (!confirm('Retirer ta demande ? Tu gardes ta garde.')) return;
+    charge();
+    api('apiAnnulerDemande', [S.mesDem[i].num], function () { mesDeclarations(); });
+  }
+  function repondre(i, oui) {
+    var v = S.renf.demandes[i];
+    if (oui && !confirm('Tu peux remplacer ' + v.demandeur + ' ' + v.quand + ' (' + v.roles + ', garde ' + v.garde + ') ?\n' + v.demandeur + ' choisira parmi les volontaires.')) return;
+    charge('Envoi…');
+    api('apiRepondreDemande', [v.num, oui], function () { renforts(); });
   }
 
   // ---------- Mes déclarations ----------
   function mesDeclarations() {
     charge();
-    api('apiMesDeclarations', [], function (ls) {
-      S.decls = ls;
+    api('apiMesDeclarations', [true], function (q) {
+      var ls = q.decls;
+      S.decls = ls; S.mesDem = q.demandes;
       var h = entete('Mes déclarations', 'accueil()') + '<div class="section">';
-      if (!ls.length) h += '<div class="carte vide">Aucune déclaration à venir.</div>';
+      h += q.demandes.map(carteDemande).join('');
+      if (!ls.length && !q.demandes.length) h += '<div class="carte vide">Aucune déclaration à venir.</div>';
       var vus = {};
       ls.forEach(function (x, i) {
         if (x.echange) { // un échange de week-end : une seule carte, annulable en une fois
@@ -754,6 +827,16 @@
     var r = S.renf;
     var h = entete('Renforts recherchés', 'accueil()') + '<div class="section">' +
       '<div class="carte det" style="font-size:14px;line-height:1.45">Places libres dans les trinômes, toutes gardes. Propose-toi : le chef de la garde valide et tu passes au planning.</div>';
+    if (r.demandes && r.demandes.length) {
+      h += '<div class="etiquette">📣 Demandes de remplacement · ' + r.demandes.length + '</div><div class="liste">' + r.demandes.map(function (v, i) {
+        return '<div style="align-items:center">' + pastille(v.garde, v.couleur) +
+          '<span style="flex:1;display:flex;flex-direction:column;gap:1px;min-width:0"><b>' + esc(v.jourCourt) + ' ' + esc(v.jourNum) + ' ' + esc(v.mois) + ' · ' + esc(v.libelle) + '</b>' +
+          '<span class="det" style="font-size:13px">' + esc(v.horaire) + ' · ' + esc(v.roles) + ' · ' + esc(court(v.demandeur)) + (v.nb ? ' · ' + v.nb + ' volontaire' + (v.nb > 1 ? 's' : '') : '') + '</span>' +
+          (v.moi ? '<span style="color:#137333;font-weight:600;font-size:13px">✓ Tu as répondu · ' + esc(court(v.demandeur)) + ' choisit</span>' : '') + '</span>' +
+          (v.moi ? '<button class="btn btn-blanc btn-petit" style="padding:0 12px;width:auto;flex-shrink:0" onclick="repondre(' + i + ',false)">Retirer</button>'
+            : '<button class="btn btn-rouge btn-petit" style="padding:0 12px;width:auto;flex-shrink:0" onclick="repondre(' + i + ',true)">✋ Moi</button>') + '</div>';
+      }).join('') + '</div>';
+    }
     if (r.miens.length) {
       h += '<div class="etiquette">Mes propositions</div><div class="liste">' + r.miens.map(function (x) {
         var e = { valide: ['✅ Validé', '#137333'], refuse: ['✖ Refusé', '#a51d1d'], attente: ['⏳ En attente du chef', '#8a5300'] }[x.etat];

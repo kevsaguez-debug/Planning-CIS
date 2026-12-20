@@ -157,13 +157,31 @@ vrais.forEach(n => n.split(/[\s-]+/).forEach(m => { if (m.length > 2 && interdit
   await ouvrir('membre');
   await clic('Échanger un week-end'); await page.waitForTimeout(300);
   await page.locator('.carte.garde').nth(0).click(); await page.waitForTimeout(200); await shot('e01-echange-weekend');
-  await clic('Suivant · qui le prend'); await page.waitForTimeout(400); await shot('e02-echange-qui', true);
+  await clic('Suivant · qui le prend'); await page.waitForSelector('.choix button', { timeout: 60000 }); await page.waitForTimeout(200); await shot('e02-echange-qui', true);
   await page.locator('.choix button').first().click(); await page.waitForTimeout(200);
   await clic('Suivant · son week-end'); await page.waitForTimeout(400);
   await page.locator('.carte.garde').nth(1).click(); await page.waitForTimeout(200); await shot('e03-echange-retour', true);
   await clic('Suivant · vérifier'); await page.waitForTimeout(300); await shot('e04-echange-recap', true);
   await clic('Valider l\'échange'); await page.waitForTimeout(600); await shot('e05-echange-ok');
   await page.evaluate(() => mesDeclarations()); await shot('e06-echange-declarations', true);
+
+  // Demande de remplacement (à la fin : elle modifie le planning)
+  await ouvrir('membre');
+  await clic('Je ne peux pas assurer'); await page.waitForTimeout(300);
+  await page.locator('.carte.garde').nth(2).click(); await page.waitForTimeout(400);
+  await clic('Pas encore de remplaçant'); await page.waitForTimeout(200); await shot('d01-demander', false);
+  await clic('Ouvrir ma demande'); await page.waitForTimeout(500); await shot('d02-demande-ouverte', true);
+  {
+    const dm = G.apiMesDeclarations('membre', true).demandes[0];
+    const ctxM = G.contexte_('membre'), lib = G.candidatsLibres_(ctxM, G.trouverGarde_(ctxM, dm.cle && G.demandesActives_(ctxM)[0].gid), membre1);
+    const j = G.jetons_(); j.vol1 = lib.egaux[0].nom; j.vol2 = lib.egaux[1].nom; j.vol3 = lib.autres[0] ? lib.autres[0].nom : lib.egaux[2].nom; G.enregistrerJetons_(j);
+    G.apiRepondreDemande('vol1', dm.num, true); G.apiRepondreDemande('vol3', dm.num, true);
+  }
+  await ouvrir('vol2'); await shot('d03-accueil-badge');
+  await page.evaluate(() => renforts()); await page.waitForTimeout(300); await shot('d04-renforts-demande');
+  await clic('✋ Moi'); await page.waitForTimeout(500); await shot('d05-renforts-repondu');
+  await ouvrir('membre'); await page.evaluate(() => mesDeclarations()); await page.waitForTimeout(300); await shot('d06-choisir', true);
+  await page.locator('.choix button').first().click(); await page.waitForTimeout(600); await shot('d07-choisi');
   await browser.close();
   console.log(erreurs.length ? 'ERREURS :\n' + erreurs.join('\n') : 'Captures OK, aucun vrai nom (' + interdits.length + ' mots contrôlés)');
 })().catch(e => { console.error(e.message); process.exit(1); });

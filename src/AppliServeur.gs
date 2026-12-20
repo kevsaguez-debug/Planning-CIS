@@ -278,6 +278,7 @@ function apiAccueil(jeton) {
     gardes: gardesDeclarables_(ctx, ctx.nom).slice(0, 6),
     urlPlanning: urlTableur_(ctx), libTableur: libTableur_(ctx), urlAgenda: urlAgenda_(ctx.d, jeton), urlAide: urlAide_(ctx.d),
     nbBesoins: peutRenforcer_(ctx.d, ctx.nom) ? besoinsRenfort_(ctx, ctx.nom).filter(function (b) { return ctx.gere.indexOf(b.garde) < 0; }).length : 0,
+    nbDemandes: demandesPour_(ctx, ctx.nom).filter(function (x) { return !x.volontaires.some(function (n) { return cleNom(n) === cleNom(ctx.nom); }); }).length,
     nbAValider: renfortsAValider_(ctx, null).length,
     isp: estIsp_(p) && /^[1-4]$/.test(ctx.maGarde),
     agendaGoogle: (abonnesAgenda_()[cleNom(ctx.nom)] || {}).email || '',
@@ -410,11 +411,8 @@ function apiPersonnesDeGarde(jeton, id) {
   return noms.sort();
 }
 
-/** Remplaçants possibles (tout le centre), compétence égale d'abord, puis échanges avec un collègue de garde. */
-function apiCandidats(jeton, id, absent) {
-  const ctx = contexte_(jeton);
-  const g = trouverGarde_(ctx, id);
-  absent = absent && peutGerer_(ctx, g.garde) ? absent : ctx.nom;
+/** Agents libres sur une garde pour remplacer « absent » : {egaux, autres, estStagiaire}. */
+function candidatsLibres_(ctx, g, absent) {
   const pris = {};
   g.creneaux.forEach(function (c) {
     c.positions.forEach(function (p) { p.segments.forEach(function (s) { if (s.nom) pris[cleNom(s.nom)] = true; }); });
@@ -437,6 +435,16 @@ function apiCandidats(jeton, id, absent) {
   });
   const dispoDabord = function (a, b) { return (b.dispo ? 1 : 0) - (a.dispo ? 1 : 0); }; // tri stable : ordre alphabétique conservé
   egaux.sort(dispoDabord); autres.sort(dispoDabord);
+  return { egaux: egaux, autres: autres, estStagiaire: estStagiaire };
+}
+
+/** Remplaçants possibles (tout le centre), compétence égale d'abord, puis échanges avec un collègue de garde. */
+function apiCandidats(jeton, id, absent) {
+  const ctx = contexte_(jeton);
+  const g = trouverGarde_(ctx, id);
+  absent = absent && peutGerer_(ctx, g.garde) ? absent : ctx.nom;
+  const lib = candidatsLibres_(ctx, g, absent);
+  const egaux = lib.egaux, autres = lib.autres, estStagiaire = lib.estStagiaire;
   const echanges = [];
   if (!estStagiaire) {
     const monRole = {};
@@ -499,6 +507,178 @@ function apiDeclarer(jeton, data) {
   } finally {
     lock.releaseLock();
   }
+}
+
+// ===================== DEMANDES DE REMPLACEMENT =====================
+//
+// L'agent demande un remplaçant : la demande NE TOUCHE PAS au planning (il reste sur sa garde
+// tant qu'il n'a pas choisi). Rien n'est envoyé à la création : l'agent partage lui-même la demande
+// dans le groupe WhatsApp. Les agents libres répondent « Moi » dans l'appli ; le demandeur choisit,
+// et c'est alors une déclaration ordinaire (e-mail aux prévenus de la garde, agendas à jour).
+// Onglet « Demandes » : ignoré par le moteur du planning.
+
+const ONGLET_DEMANDES = 'Demandes';
+const ENTETE_DEM = ['N°', 'Créée le', 'Demandeur', 'Garde', 'Date', 'Créneau', 'De', 'À', 'Volontaires', 'Statut', 'Remplaçant', 'Id'];
+const COL_DEM = { VOL: 9, STATUT: 10, REMPL: 11 };
+
+function feuilleDemandes_(ss) {
+  let sh = ss.getSheetByName(ONGLET_DEMANDES);
+  if (!sh) {
+    sh = ss.insertSheet(ONGLET_DEMANDES);
+    sh.getRange(1, 1, 1, ENTETE_DEM.length).setValues([ENTETE_DEM]).setFontWeight('bold').setBackground('#efefef');
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+
+/** Demandes ouvertes et toujours valables (à venir, le demandeur est toujours sur la garde). */
+function demandesActives_(ctx) {
+  const sh = ctx.ss.getSheetByName(ONGLET_DEMANDES);
+  if (!sh || sh.getLastRow() < 2) return [];
+  const v = sh.getRange(2, 1, sh.getLastRow() - 1, ENTETE_DEM.length).getValues();
+  const out = [];
+  v.forEach(function (r, i) {
+    if (nettoyer(r[9]) !== 'Ouverte') return;
+    const parts = String(r[11]).split('|');
+    if (parts.length < 3 || parts[1] < ctx.aujourdhui) return;
+    let g;
+    try { g = trouverGarde_(ctx, parts.slice(0, 3).join('|')); } catch (e) { return; }
+    const demandeur = nettoyer(r[2]);
+    const roles = [];
+    g.creneaux.forEach(function (c) { rolesDe_(c, demandeur).forEach(function (x) { if (x.role !== 'DISPO' && x.role !== 'ISP') roles.push(x); }); });
+    if (!roles.length) return; // il s'est fait remplacer autrement, ou n'est plus de garde
+    const de = parts[3] !== undefined && parts[3] !== '' ? Number(parts[3]) : null;
+    const a = parts[4] !== undefined && parts[4] !== '' ? Number(parts[4]) : null;
+    out.push({ ligne: i + 2, num: String(r[0]), demandeur: demandeur, g: g, gid: parts.slice(0, 3).join('|'), de: de, a: a,
+      roles: roles, volontaires: String(r[8] || '').split(',').map(nettoyer).filter(Boolean) });
+  });
+  return out;
+}
+
+function quandDemande_(dem) {
+  const g = dem.g, de = dem.de !== null ? dem.de : g.debut, a = dem.a !== null ? dem.a : g.fin;
+  return JOURS_COURTS[jourSemaine(g.cle)].toLowerCase() + ' ' + g.cle.slice(8, 10) + '/' + g.cle.slice(5, 7) + ' · ' +
+    (g.nature === 'Nuit' ? 'nuit' : 'jour') + ' ' + hh(de) + ' – ' + hh(a);
+}
+function rolesDemande_(dem) {
+  const t = [];
+  dem.roles.forEach(function (r) { const x = LIB_ROLE_COURT_[r.role] || r.role; if (t.indexOf(x) < 0) t.push(x); });
+  return t.join(' / ');
+}
+
+/** Vue d'une demande. Pour le demandeur : volontaires avec compétences et « toujours libre ». */
+function vueDemande_(ctx, dem, avecVolontaires) {
+  const g = dem.g, quand = quandDemande_(dem), roles = rolesDemande_(dem);
+  const v = { num: dem.num, garde: g.garde, couleur: ctx.d.gardes[g.garde].couleur, cle: g.cle,
+    jourCourt: JOURS_COURTS[jourSemaine(g.cle)], jourNum: g.cle.slice(8, 10), mois: moisCourt_(g.cle),
+    libelle: (g.nature === 'Nuit' ? 'Nuit' : 'Jour'), horaire: hh(dem.de !== null ? dem.de : g.debut) + ' – ' + hh(dem.a !== null ? dem.a : g.fin),
+    quand: quand, roles: roles, demandeur: dem.demandeur, nb: dem.volontaires.length,
+    moi: dem.volontaires.some(function (n) { return cleNom(n) === cleNom(ctx.nom); }),
+    texte: '🚒 Qui peut me remplacer ' + quand + ' (' + roles + ', garde ' + g.garde + ') ? Réponds « Moi » dans l\'appli des gardes, rubrique ➕ Renforts. Merci 🙏' };
+  if (avecVolontaires) {
+    const lib = candidatsLibres_(ctx, g, dem.demandeur);
+    v.volontaires = dem.volontaires.map(function (n) {
+      const e = lib.egaux.filter(function (x) { return cleNom(x.nom) === cleNom(n); })[0];
+      const o = lib.autres.filter(function (x) { return cleNom(x.nom) === cleNom(n); })[0];
+      return { nom: n, libre: !!(e || o), egal: !!e, info: (e || o) ? (e || o).info : 'N\'est plus libre sur ce créneau' };
+    });
+  }
+  return v;
+}
+
+function demandeParNum_(ctx, num) {
+  const dem = demandesActives_(ctx).filter(function (x) { return x.num === String(num); })[0];
+  if (!dem) throw new Error('Cette demande est close (pourvue, annulée ou passée).');
+  return dem;
+}
+function peutRepondre_(ctx, dem, nom) {
+  if (cleNom(nom) === cleNom(dem.demandeur)) return false;
+  const lib = candidatsLibres_(ctx, dem.g, dem.demandeur);
+  return lib.egaux.concat(lib.autres).some(function (x) { return cleNom(x.nom) === cleNom(nom); });
+}
+/** Demandes auxquelles cet agent peut répondre (ou a répondu). */
+function demandesPour_(ctx, nom) {
+  return demandesActives_(ctx).filter(function (dem) {
+    return dem.volontaires.some(function (n) { return cleNom(n) === cleNom(nom); }) || peutRepondre_(ctx, dem, nom);
+  });
+}
+
+/** Ouvre une demande pour soi. data = {id, debut, fin}. Aucun e-mail. */
+function apiDemander(jeton, data) {
+  const lock = LockService.getDocumentLock();
+  if (!lock.tryLock(25000)) throw new Error('Le planning est occupé, réessaie dans quelques secondes.');
+  try {
+    const ctx = contexte_(jeton);
+    const g = trouverGarde_(ctx, data.id);
+    const p = ctx.d.personnes[cleNom(ctx.nom)];
+    if (p && (p.stagiaire || estIsp_(p))) throw new Error('Les stagiaires et ISP n\'ont pas de remplaçant obligatoire.');
+    if (!g.creneaux.some(function (c) { return rolesDe_(c, ctx.nom).some(function (r) { return r.role !== 'DISPO' && r.role !== 'ISP'; }); })) throw new Error('Tu n\'es pas de garde sur ce créneau.');
+    if (demandesActives_(ctx).some(function (x) { return x.gid === g.garde + '|' + g.cle + '|' + g.nature && cleNom(x.demandeur) === cleNom(ctx.nom); }))
+      throw new Error('Tu as déjà une demande ouverte pour cette garde : elle est dans « Mes déclarations ».');
+    const partiel = data.debut !== null && data.debut !== undefined && (data.debut > g.debut || data.fin < g.fin);
+    const ferie = (ctx.d.calendrier.filter(function (x) { return x.cle === g.cle && x.garde === g.garde; })[0] || {}).ferie || '';
+    const num = Date.now().toString(36);
+    const fmt = function (h) { const x = ((h % 24) + 24) % 24; return pad2(Math.floor(x)) + ':' + pad2(Math.round((x % 1) * 60)); };
+    const sh = feuilleDemandes_(ctx.ss);
+    const ligne = Math.max(sh.getLastRow(), 1) + 1;
+    sh.getRange(ligne, 1, 1, ENTETE_DEM.length).setNumberFormat('@').setValues([[
+      num, Utilities.formatDate(new Date(), ctx.d.tz, 'dd/MM/yyyy HH:mm'), ctx.nom, g.garde, libelleDate(g.cle, ferie, g.garde), g.nature,
+      partiel ? fmt(data.debut) : '', partiel ? fmt(data.fin) : '', '', 'Ouverte', '',
+      [g.garde, g.cle, g.nature, partiel ? data.debut : '', partiel ? data.fin : ''].join('|'),
+    ]]);
+    return vueDemande_(ctx, demandeParNum_(ctx, num), false);
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/** « Moi » (oui = true) ou retrait de sa réponse. Aucun e-mail. */
+function apiRepondreDemande(jeton, num, oui) {
+  const lock = LockService.getDocumentLock();
+  if (!lock.tryLock(25000)) throw new Error('Le planning est occupé, réessaie dans quelques secondes.');
+  try {
+    const ctx = contexte_(jeton);
+    const dem = demandeParNum_(ctx, num);
+    let vol = dem.volontaires.filter(function (n) { return cleNom(n) !== cleNom(ctx.nom); });
+    if (oui) {
+      if (!peutRepondre_(ctx, dem, ctx.nom)) throw new Error('Tu n\'es pas libre sur ce créneau (ou tu es déjà de garde).');
+      vol.push(ctx.nom);
+    }
+    feuilleDemandes_(ctx.ss).getRange(dem.ligne, COL_DEM.VOL).setNumberFormat('@').setValue(vol.join(', '));
+    return { ok: true, nb: vol.length };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/** Le demandeur choisit son remplaçant : déclaration ordinaire (e-mail aux prévenus), demande pourvue. */
+function apiChoisirDemande(jeton, num, nom) {
+  const ctx = contexte_(jeton);
+  const dem = demandeParNum_(ctx, num);
+  if (cleNom(dem.demandeur) !== cleNom(ctx.nom)) throw new Error('Seul ' + nomCourt(dem.demandeur) + ' peut choisir son remplaçant.');
+  if (!dem.volontaires.some(function (n) { return cleNom(n) === cleNom(nom); })) throw new Error(nom + ' n\'a pas répondu à cette demande.');
+  if (!peutRepondre_(ctx, dem, nom)) throw new Error(nomCourt(nom) + ' n\'est plus libre sur ce créneau.');
+  const r = apiDeclarer(jeton, { id: dem.gid, remplacant: nom, debut: dem.de, fin: dem.a });
+  const lock = LockService.getDocumentLock();
+  if (lock.tryLock(25000)) {
+    try {
+      const sh = feuilleDemandes_(ctx.ss);
+      sh.getRange(dem.ligne, COL_DEM.STATUT, 1, 2).setNumberFormat('@').setValues([['Pourvue', nettoyer(nom)]]);
+    } finally { lock.releaseLock(); }
+  }
+  notifierAgent_(ctx, nom, '[Garde ' + dem.g.garde + '] Tu remplaces ' + nomCourt(ctx.nom) + ' · ' + quandDemande_(dem),
+    '<p><b>' + echapper_(ctx.nom) + '</b> t\'a choisi(e) pour le remplacer : <b>' + echapper_(quandDemande_(dem)) + '</b> (' + echapper_(rolesDemande_(dem)) + ', garde ' + echapper_(dem.g.garde) + ').</p>' +
+    '<p>C\'est dans ton planning et ton agenda. Merci !</p>');
+  return r;
+}
+
+/** Le demandeur retire sa demande (il garde sa garde). Aucun e-mail. */
+function apiAnnulerDemande(jeton, num) {
+  const ctx = contexte_(jeton);
+  const dem = demandeParNum_(ctx, num);
+  if (cleNom(dem.demandeur) !== cleNom(ctx.nom)) throw new Error('Seul ' + nomCourt(dem.demandeur) + ' peut retirer sa demande.');
+  feuilleDemandes_(ctx.ss).getRange(dem.ligne, COL_DEM.STATUT).setNumberFormat('@').setValue('Annulée');
+  return { ok: true };
 }
 
 // ======================= ÉCHANGE DE WEEK-END =======================
@@ -729,7 +909,7 @@ function apiAnnulerEchange(jeton, tag) {
 }
 
 /** Mes déclarations à venir (et celles des gardes que je gère). */
-function apiMesDeclarations(jeton) {
+function apiMesDeclarations(jeton, avecDemandes) {
   const ctx = contexte_(jeton);
   const out = [];
   ctx.d.remplacements.forEach(function (r) {
@@ -741,7 +921,11 @@ function apiMesDeclarations(jeton) {
       horaire: r.de !== null ? hh(r.de) + ' – ' + hh(r.a) : '', statut: r.statut.join(' · '), moi: moi });
   });
   // statuts : recalculés par contexte_ (appliquerRemplacements a rempli r.statut)
-  return out.sort(function (a, b) { return a.cle < b.cle ? -1 : 1; });
+  out.sort(function (a, b) { return a.cle < b.cle ? -1 : 1; });
+  if (!avecDemandes) return out;
+  const demandes = demandesActives_(ctx).filter(function (x) { return cleNom(x.demandeur) === cleNom(ctx.nom); })
+    .sort(function (a, b) { return a.g.cle < b.g.cle ? -1 : 1; }).map(function (x) { return vueDemande_(ctx, x, true); });
+  return { decls: out, demandes: demandes };
 }
 
 /** « Je reprends ma garde » : supprime la déclaration. */
@@ -914,7 +1098,8 @@ function apiRenforts(jeton) {
   besoinsGarde.sort(function (a, b) { return a.cle < b.cle ? -1 : a.cle > b.cle ? 1 : 0; });
   // dans « Où je peux aider », pas les besoins de ma propre garde déjà listés au-dessus
   const besoins = peut ? besoinsRenfort_(ctx, ctx.nom).filter(function (b) { return gere.indexOf(b.garde) < 0; }) : [];
-  return { peut: peut, besoins: besoins, miens: miens, gere: gere, besoinsGarde: besoinsGarde.slice(0, 40) };
+  const demandes = demandesPour_(ctx, ctx.nom).sort(function (a, b) { return a.g.cle < b.g.cle ? -1 : 1; }).map(function (x) { return vueDemande_(ctx, x, false); });
+  return { peut: peut, besoins: besoins, miens: miens, gere: gere, besoinsGarde: besoinsGarde.slice(0, 40), demandes: demandes };
 }
 
 /** Pompiers libres pour un besoin (le chef ajoute directement quelqu'un qu'il a eu au téléphone). */
