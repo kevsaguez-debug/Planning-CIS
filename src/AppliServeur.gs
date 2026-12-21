@@ -1137,9 +1137,12 @@ function apiIspRetirer(jeton, ligne) {
 // ======================= API : vie de l'équipe ====================
 
 function resumeComps_(p) {
-  const garde = ORDRE_CASES.filter(function (c) { return p.comps[c]; })
-    .filter(function (c) { return !ORDRE_CASES.some(function (m) { return m !== c && p.comps[m] && (INCLUT[m] || []).indexOf(c) >= 0; }); });
-  return garde.length ? garde.join(' · ') : (p.renseigne ? 'Équipier' : 'Compétences non renseignées');
+  const hautes = CASES_FICHE.filter(function (c) { return EQUIPIERS.indexOf(c) < 0; });
+  const garde = hautes.filter(function (c) { return p.comps[c]; })
+    .filter(function (c) { return !hautes.some(function (m) { return m !== c && p.comps[m] && (INCLUT[m] || []).indexOf(c) >= 0; }); });
+  const eq = EQUIPIERS.filter(function (c) { return p.comps[c]; });
+  const sansInc = eq.length && !p.comps['Équipier INC'] ? ' (sans incendie)' : '';
+  return garde.length ? garde.join(' · ') : (p.renseigne ? 'Équipier' + sansInc : 'Compétences non renseignées');
 }
 
 function agentsDe_(d, garde) {
@@ -1167,7 +1170,7 @@ function apiEquipe(jeton, garde) {
   const out = {
     garde: garde, libelle: garde === 'HG' ? 'Hors garde' : 'Garde ' + garde, couleur: garde === 'HG' ? '#5c5853' : d.gardes[garde].couleur,
     gere: ctx.gere, superAdmin: ctx.superAdmin, agents: agentsDe_(d, garde),
-    listes: { grades: LISTE_GRADES, permis: LISTE_PERMIS, fonctions: LISTE_FONCTIONS, competences: ORDRE_CASES, inclut: INCLUT,
+    listes: { grades: LISTE_GRADES, permis: LISTE_PERMIS, fonctions: LISTE_FONCTIONS, competences: CASES_FICHE, inclut: INCLUT,
       codesFonction: FONCTIONS, codesPermis: PERMIS, gardes: GARDES_IDS.concat(STATUTS_HORS_GARDE) },
     aujourdhui: ctx.aujourdhui,
   };
@@ -1242,7 +1245,7 @@ function apiAgent(jeton, nom) {
     });
   });
   return { nom: p.nom, garde: p.garde, grade: p.grade, permis: p.permis, fonction: p.fonction, stagiaire: p.stagiaire,
-    remarque: p.remarque, comps: ORDRE_CASES.reduce(function (o, c) { o[c] = !!p.comps[c]; return o; }, {}),
+    remarque: p.remarque, comps: CASES_FICHE.reduce(function (o, c) { o[c] = !!p.comps[c]; return o; }, {}),
     trinomes: tri,
     indispos: ctx.d.indispos.filter(function (x) { return cleNom(x.agent) === cleNom(p.nom) && x.au >= ajouterJours(ctx.aujourdhui, -31); })
       .map(function (x) { return { ligne: x.ligne, du: x.du, au: x.au, enCours: x.du <= ctx.aujourdhui && ctx.aujourdhui <= x.au }; }),
@@ -1413,6 +1416,7 @@ function apiEnregistrerAgent(jeton, data) {
       const ligne = premiereLigneLibre_(sh, d.colEffectif['Nom'] || 3);
       sh.getRange(ligne, 1, 1, ENTETE_EFFECTIF.length).setValues([[garde, nettoyer(data.grade), nom, nettoyer(data.permis), nettoyer(data.fonction), !!data.stagiaire]
         .concat(cases).concat([nettoyer(data.remarque)])]);
+      CASES_SUPPL.forEach(function (c) { if (d.colEffectif[c]) sh.getRange(ligne, d.colEffectif[c]).setValue(!!comps[c]); });
       journaliser(ss, ctx.nom, garde, nom, 'Nouvel agent : ' + [libGarde(garde), data.grade, data.fonction, data.permis, data.stagiaire ? 'stagiaire' : ''].filter(String).join(' · '));
       garDeJournal = garde;
       trierEffectif(ss);
@@ -1430,8 +1434,8 @@ function apiEnregistrerAgent(jeton, data) {
       champ('Fonction', p.fonction, data.fonction);
       champ('Remarque', p.remarque, data.remarque);
       if (!!p.stagiaire !== !!data.stagiaire) { ecrireChampEffectif(ss, d, p, 'Stagiaire', !!data.stagiaire); modifs.push(data.stagiaire ? 'devient stagiaire' : 'n\'est plus stagiaire'); }
-      const plus = ORDRE_CASES.filter(function (c) { return comps[c] && !p.comps[c]; });
-      const moins = ORDRE_CASES.filter(function (c) { return !comps[c] && p.comps[c]; });
+      const plus = CASES_FICHE.filter(function (c) { return comps[c] && !p.comps[c]; });
+      const moins = CASES_FICHE.filter(function (c) { return !comps[c] && p.comps[c]; });
       if (plus.length || moins.length) {
         ecrireCompetences(ss, d, p, comps);
         modifs.push('Compétences : ' + plus.map(function (c) { return '+ ' + c; }).concat(moins.map(function (c) { return '− ' + c; })).join(', '));
@@ -1891,7 +1895,7 @@ function ecrireEffectif_(ss, nom, valeurs) {
     for (let i = h + 1; i < v.length; i++) {
       if (!nom || cleNom(nettoyer(v[i][cNom])) !== cleNom(nom)) continue; // nom vide : création des colonnes seulement
       Object.keys(cols).forEach(function (t) {
-        const caseACocher = t === COL_AGENDA || t === COL_PREVENU;
+        const caseACocher = t === COL_AGENDA || t === COL_PREVENU || CASES_SUPPL.indexOf(t) >= 0;
         sh.getRange(i + 1, cols[t]).setValue(caseACocher ? !!valeurs[t] : (valeurs[t] || ''));
       });
       break;
@@ -1928,11 +1932,11 @@ function colonneEffectif_(ss, titre) {
   const n = Math.max(v.length - h - 1, 1) + 30;
   try {
     const plage = sh.getRange(h + 2, c + 1, n, 1);
-    if (titre === COL_AGENDA || titre === COL_PREVENU) plage.insertCheckboxes();
+    if (titre === COL_AGENDA || titre === COL_PREVENU || CASES_SUPPL.indexOf(titre) >= 0) plage.insertCheckboxes();
     if (titre === COL_TRINOME) plage.setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(['T1', 'T2', 'T3'], true).setAllowInvalid(true)
       .setHelpText('T1, T2 ou T3 dans sa garde. Vide = hors trinôme (DISPO).').build());
     if (titre === COL_ROLE) plage.setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(ROLES, true).setAllowInvalid(true).build());
-    if (titre === COL_TRINOME || titre === COL_ROLE || titre === COL_PREVENU) plage.setHorizontalAlignment('center');
+    if (titre === COL_TRINOME || titre === COL_ROLE || titre === COL_PREVENU || CASES_SUPPL.indexOf(titre) >= 0) plage.setHorizontalAlignment('center');
   } catch (e) {}
   if (titre === COL_TRINOME) try { sh.getRange(h + 1, c + 1).setNote('T1, T2 ou T3 : le trinôme de l\'agent dans SA garde. Vide = hors trinôme (DISPO). ' +
     'Changement à une date précise : onglet Mouvements, « Trinôme ».'); } catch (e) {}

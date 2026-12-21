@@ -40,13 +40,20 @@ const COULEURS_GARDE = { '1': '#1e6fd9', '2': '#2e8b45', '3': '#e07b00', '4': '#
 const STATUTS_HORS_GARDE = ['Hors garde', 'En disponibilité', 'SPP', 'Chef de centre', 'Adjoint', 'SSSM', 'Parti'];
 
 /** Compétences suivies (cases de l'onglet Effectif). */
-const COMPETENCES = ['CA FPTSR', 'CA VSAV', 'CA EPC', 'COD0', 'COD1', 'COD2', 'COD6', "Chef d'équipe"];
+const COMPETENCES = ['CA FPTSR', 'CA VSAV', 'CA EPC', 'COD0', 'COD1', 'COD2', 'COD6', "Chef d'équipe", 'CA SR', 'Équipier VSAV', 'Équipier VTU', 'Équipier INC'];
+/** Les 8 premières cases d'Effectif (positions fixes). */
 const ORDRE_CASES = ['CA FPTSR', 'CA EPC', 'CA VSAV', "Chef d'équipe", 'COD0', 'COD1', 'COD2', 'COD6'];
+/** Cases ajoutées à la suite dans Effectif, repérées par leur titre (équipiers : SAP = VSAV, OD = VTU, INC = incendie). */
+const EQUIPIERS = ['Équipier VSAV', 'Équipier VTU', 'Équipier INC'];
+const CASES_SUPPL = ['CA SR'].concat(EQUIPIERS);
+/** Toutes les cases, dans l'ordre d'affichage de la fiche. */
+const CASES_FICHE = ['CA FPTSR', 'CA EPC', 'CA VSAV', 'CA SR', "Chef d'équipe", 'COD0', 'COD1', 'COD2', 'COD6'].concat(EQUIPIERS);
 
 /** « Qui peut le plus peut le moins » : une compétence en inclut d'autres. */
 const INCLUT = {
-  'CA FPTSR': ['CA VSAV'],
+  'CA FPTSR': ['CA VSAV', 'CA SR'],
   'CA VSAV': ["Chef d'équipe"],
+  'CA SR': ["Chef d'équipe"],
   'CA EPC': ["Chef d'équipe"],
   'COD2': ['COD1'],
   'COD1': ['COD0'],
@@ -55,8 +62,8 @@ const INCLUT = {
 
 /** Codes officiels du tableau « Équipe de garde » → compétences. */
 const FONCTIONS = {
-  'CA-TE': ['CA FPTSR', 'CA EPC'], 'CAFPT': ['CA FPTSR'], 'CASR/MEA': ['CA EPC', 'CA VSAV'], 'CAMEA': ['CA EPC', 'CA VSAV'],
-  'CASR': ['CA VSAV'], 'CA1E': ['CA VSAV'], 'CASUAP': ['CA VSAV'], 'CAOD': ["Chef d'équipe"], 'CE': ["Chef d'équipe"],
+  'CA-TE': ['CA FPTSR', 'CA EPC'], 'CAFPT': ['CA FPTSR'], 'CASR/MEA': ['CA EPC', 'CA VSAV', 'CA SR'], 'CAMEA': ['CA EPC', 'CA VSAV'],
+  'CASR': ['CA VSAV', 'CA SR'], 'CA1E': ['CA VSAV'], 'CASUAP': ['CA VSAV'], 'CAOD': ["Chef d'équipe"], 'CE': ["Chef d'équipe"],
   'FI': [], 'INC': [], 'INC/MEA': [], 'SAP': [], 'PS': [], 'INT': [], 'OD': [],
 };
 const PERMIS = { 'CODTE': ['COD1', 'COD6'], 'COD1': ['COD1'], 'COD1PL': ['COD1'], 'COD6MEA': ['COD6'], 'COD2PL': ['COD2', 'COD1'], 'COD0': ['COD0'], 'COD0/PL': ['COD0'], 'CODNO': [], 'CODNO/PL': [] };
@@ -71,11 +78,16 @@ function compsDesCodes(fonction, permis) {
   return fermeture(base);
 }
 
-/** Armement minimum des engins. */
+/**
+ * Armement minimum des engins : une compétence par place (null = n'importe qui).
+ * « Qui peut le plus peut le moins » : un chef d'agrès compte comme chef d'équipe (voir INCLUT).
+ * SR = le FPTSR en secours routier (3 personnes) ; il ne part pas en même temps que le FPTSR incendie.
+ */
 const ENGINS = {
-  FPTSR: { effectif: 6, roles: ['CA FPTSR', 'COD1'] },
-  VSAV: { effectif: 3, roles: ['CA VSAV', 'COD0'] },
-  EPC: { effectif: 3, roles: ['CA EPC', 'COD6'] },
+  FPTSR: { postes: ['CA FPTSR', 'COD1', "Chef d'équipe", "Chef d'équipe", 'Équipier INC', 'Équipier INC'] },
+  VSAV: { postes: ['CA VSAV', 'COD0', 'Équipier VSAV'] },
+  EPC: { postes: ['CA EPC', 'COD6', null] },
+  SR: { postes: ['CA SR', 'COD1', 'Équipier VTU'] },
 };
 
 /** Types de créneaux : heures depuis minuit du jour J (31 = 07h à J+1). */
@@ -129,6 +141,7 @@ function onOpen() {
     .addItem('🔓 Déverrouiller', 'deverrouiller')
     .addSeparator()
     .addItem('☑️ Cocher les compétences d\'après Permis / Fonction', 'cocherDepuisCodes')
+    .addItem('🧑‍🚒 Ajouter les cases CA SR et équipiers', 'ajouterEquipiers')
     .addItem('🔁 Appliquer les mouvements arrivés à échéance', 'appliquerMouvementsMenu')
     .addItem('🧩 Tout régler dans Effectif (trinômes, rôles, prévenus)', 'passerEnEffectifUnique')
     .addItem('📄 Créer / mettre à jour les tableurs par garde', 'creerTableursGarde')
@@ -751,6 +764,8 @@ function lireDonnees(ss, depuisCache) {
   const cNom = col('Nom'), cGarde = col('Garde') >= 0 ? col('Garde') : col('Équipe');
   const cPermis = col('Permis'), cFonc = col('Fonction'), cStag = col('Stagiaire'), cGrade = col('Grade'), cRem = col('Remarque'), cMail = col('Mail'), cAgenda = col(COL_AGENDA);
   const cTri = col(COL_TRINOME), cRole = col(COL_ROLE), cPrev = col(COL_PREVENU);
+  const suiviEquipiers = EQUIPIERS.some(function (c) { return col(c) >= 0; });
+  d.equipiersSuivis = suiviEquipiers;
   d.modeEffectif = cTri >= 0;        // trinômes calculés depuis Effectif (+ Mouvements)
   d.rolesEffectif = cRole >= 0;      // chef / adjoint / stagiaire de garde dans Effectif
   d.prevenusEffectif = cPrev >= 0;   // prévenus des absences dans Effectif
@@ -764,6 +779,9 @@ function lireDonnees(ss, depuisCache) {
     const permis = cPermis >= 0 ? nettoyer(e[i][cPermis]) : '';
     COMPETENCES.forEach(function (c) { const j = col(c); if (j >= 0 && e[i][j] === true) { comps[c] = true; renseigne = true; } });
     if (fonction || permis) renseigne = true;
+    // Avant l'ajout des cases (CA SR, équipiers) : CA SR d'après le code Fonction ; tout le monde équipier
+    if (col('CA SR') < 0 && compsDesCodes(fonction, permis)['CA SR']) comps['CA SR'] = true;
+    if (!suiviEquipiers) EQUIPIERS.forEach(function (c) { comps[c] = true; });
     const garde = cGarde >= 0 ? (gardeDe(e[i][cGarde]) || nettoyer(e[i][cGarde])) : '';
     d.personnes[cleNom(nom)] = {
       nom: nom, garde: garde, grade: cGrade >= 0 ? nettoyer(e[i][cGrade]) : '', fonction: fonction, permis: permis,
@@ -1370,7 +1388,7 @@ function evaluerCouverture(planning, d) {
     c.positions.forEach(function (p) { p.segments.forEach(function (s) { bornes.push(s.d, s.f); }); });
     const uniq = bornes.filter(function (b, i) { return bornes.indexOf(b) === i; }).sort(function (a, b) { return a - b; });
     // FPTSR / VSAV / EPC : armés ENSEMBLE (FPTSR + VSAV au départ) ; seul : chaque engin pourrait partir seul
-    const res = { FPTSR: true, VSAV: true, EPC: true, seul: { FPTSR: true, VSAV: true }, messages: [] };
+    const res = { FPTSR: true, VSAV: true, EPC: true, SR: true, seul: { FPTSR: true, VSAV: true }, messages: [] };
     for (let i = 0; i + 1 < uniq.length; i++) {
       const t = (uniq[i] + uniq[i + 1]) / 2;
       const quiEst = function (roles) {
@@ -1388,13 +1406,13 @@ function evaluerCouverture(planning, d) {
       const fpt = arm.fpt, vsav = arm.vsav, epc = arm.epc;
       if (!fpt.ok) res.seul.FPTSR = false;
       if (!arm.vsavSeul.ok) res.seul.VSAV = false;
+      if (!arm.sr.ok) res.SR = false;
       if (fpt.ok && !vsav.ok && arm.vsavSeul.ok) {
         // chacun peut partir, mais pas les deux en même temps
         res.VSAV = false;
-        const besoin = ENGINS.FPTSR.effectif + ENGINS.VSAV.effectif;
-        res.messages.push('FPTSR + VSAV : ' + (arm.n < besoin ? 'effectif ' + arm.n + '/' + besoin : vsav.manque) + tranche);
+        res.messages.push('FPTSR + VSAV : ' + vsav.manque + tranche);
       } else {
-        if (!fpt.ok) { res.FPTSR = false; res.messages.push('FPTSR : ' + fpt.manque + tranche); }
+        if (!fpt.ok) { res.FPTSR = false; res.messages.push('FPTSR : ' + fpt.manque + (arm.sr.ok ? ' (secours routier possible)' : '') + tranche); }
         if (!vsav.ok) { res.VSAV = false; res.messages.push('VSAV : ' + (fpt.ok ? arm.vsavSeul.manque : vsav.manque) + tranche); }
       }
       if (!epc.ok) res.EPC = false;
@@ -1406,69 +1424,69 @@ function evaluerCouverture(planning, d) {
 
 /**
  * Armement avec tous les présents (postés + astreintes), comme au départ réel :
- * le FPTSR d'abord (6 : CA FPTSR + COD1 + 4), puis le VSAV (ou l'EPC) avec ceux qui restent.
- * On choisit l'équipage FPTSR qui laisse de quoi armer le VSAV, sinon l'EPC.
- * Si le FPTSR ne peut pas partir, les présents arment le VSAV / l'EPC.
+ * le FPTSR d'abord (6 : CA FPTSR + COD1 + 2 chefs d'équipe + 2 équipiers incendie), puis le VSAV (ou l'EPC)
+ * avec ceux qui restent. Si le FPTSR ne peut pas partir, les présents arment le VSAV / l'EPC.
+ * Le secours routier (SR : CA SR + COD1 + équipier VTU) est vérifié à part : c'est le FPTSR en configuration réduite.
  */
 function armement_(noms, d) {
   const vus = {};
   const pers = noms.filter(function (n) { const k = cleNom(n || ''); if (!n || vus[k]) return false; vus[k] = true; return true; })
     .map(function (n) { return d.personnes[cleNom(n)] || { nom: n, comps: {}, stagiaire: false }; })
     .filter(function (p) { return !p.stagiaire; });
-  const tousNoms = pers.map(function (p) { return p.nom; });
-  const F = ENGINS.FPTSR;
-  const paires = function (eng, idx) {
-    const r1 = ENGINS[eng].roles[0], r2 = ENGINS[eng].roles[1], out = [];
-    idx.forEach(function (i) { if (pers[i].comps[r1]) idx.forEach(function (j) { if (j !== i && pers[j].comps[r2]) out.push([i, j]); }); });
-    return out;
-  };
-  const idx = pers.map(function (p, i) { return i; });
-  const pf = pers.length >= F.effectif ? paires('FPTSR', idx) : [];
-  const vsavSeul = verifierEngin('VSAV', tousNoms, d);
-  if (!pf.length) return { fpt: verifierEngin('FPTSR', tousNoms, d), vsav: vsavSeul, epc: verifierEngin('EPC', tousNoms, d), vsavSeul: vsavSeul, n: pers.length };
-  const utile = function (i) {
-    const c = pers[i].comps; return (c['CA VSAV'] ? 2 : 0) + (c['COD0'] ? 1 : 0) + (c['CA EPC'] ? 2 : 0) + (c['COD6'] ? 1 : 0);
-  };
-  let best = null, bestScore = -1;
-  for (let a = 0; a < pf.length && bestScore < 3; a++) {
-    const f = pf[a];
-    const reste = idx.filter(function (i) { return i !== f[0] && i !== f[1]; });
-    const garder = [[]].concat(paires('VSAV', reste), paires('EPC', reste));
-    for (let b = 0; b < garder.length && bestScore < 3; b++) {
-      const g = garder[b];
-      const candidats = reste.filter(function (i) { return g.indexOf(i) < 0; })
-        .sort(function (x, y) { return utile(x) - utile(y); }).concat(g);
-      const equipiers = candidats.slice(0, F.effectif - 2);
-      const restants = reste.filter(function (i) { return equipiers.indexOf(i) < 0; }).map(function (i) { return pers[i].nom; });
-      const vsav = verifierEngin('VSAV', restants, d), epc = verifierEngin('EPC', restants, d);
-      const score = (vsav.ok ? 2 : 0) + (epc.ok ? 1 : 0);
-      if (score > bestScore) { bestScore = score; best = { fpt: { ok: true, manque: '' }, vsav: vsav, epc: epc, vsavSeul: vsavSeul, n: pers.length }; }
+  const seul = function (e) { return verifierPostes_(pers, ENGINS[e].postes); };
+  const fpt = seul('FPTSR'), vsavSeul = seul('VSAV'), epcSeul = seul('EPC'), sr = seul('SR');
+  if (!fpt.ok) return { fpt: fpt, vsav: vsavSeul, epc: epcSeul, vsavSeul: vsavSeul, sr: sr, n: pers.length };
+  const avecFpt = function (e) { return verifierPostes_(pers, ENGINS.FPTSR.postes.concat(ENGINS[e].postes)); };
+  return { fpt: fpt, vsav: avecFpt('VSAV'), epc: avecFpt('EPC'), vsavSeul: vsavSeul, sr: sr, n: pers.length };
+}
+
+/** Une personne différente pour chaque poste (affectation maximale, un poste null = n'importe qui). */
+function affecter_(pers, postes) {
+  const tenu = []; // personne -> poste
+  const essayer = function (k, vu) {
+    for (let i = 0; i < pers.length; i++) {
+      if (vu[i] || (postes[k] && !pers[i].comps[postes[k]])) continue;
+      vu[i] = true;
+      if (tenu[i] === undefined || essayer(tenu[i], vu)) { tenu[i] = k; return true; }
     }
-  }
-  return best;
+    return false;
+  };
+  for (let k = 0; k < postes.length; k++) if (!essayer(k, [])) return false;
+  return true;
+}
+
+/** { ok, manque } pour une liste de postes ; « manque » dit ce qui fait défaut. */
+function verifierPostes_(pers, postes) {
+  if (affecter_(pers, postes)) return { ok: true, manque: '' };
+  const manque = [];
+  const insuffisant = pers.length < postes.length;
+  if (insuffisant) manque.push('effectif ' + pers.length + '/' + postes.length);
+  const besoins = {}, ordre = [];
+  postes.forEach(function (c) { if (!c) return; if (!besoins[c]) { besoins[c] = 0; ordre.push(c); } besoins[c]++; });
+  // Ce qui coince : la compétence dont il suffit d'ajouter 1, 2… personnes pour que tout le monde ait sa place
+  const coince = [];
+  ordre.forEach(function (c) {
+    if (!pers.some(function (p) { return p.comps[c]; })) { manque.push('pas de ' + c); return; }
+    if (insuffisant) return;
+    const joker = { nom: '?', comps: fermeture({ [c]: true }), stagiaire: false };
+    for (let m = 1; m <= besoins[c]; m++) {
+      if (affecter_(pers.concat(new Array(m).fill(joker)), postes)) { coince.push([c, c + ' ' + (besoins[c] - m) + '/' + besoins[c]]); break; }
+    }
+  });
+  // Plusieurs compétences pourraient combler le manque : on cite la plus modeste (équipier avant chef d'équipe avant chef d'agrès)
+  coince.sort(function (x, y) {
+    return Object.keys(fermeture({ [x[0]]: true })).length - Object.keys(fermeture({ [y[0]]: true })).length || CASES_FICHE.indexOf(y[0]) - CASES_FICHE.indexOf(x[0]);
+  });
+  if (coince.length) manque.push(coince[0][1]);
+  if (!manque.length) manque.push(ordre.length === 2 ? ordre[0] + ' et ' + ordre[1] + ' = même personne' : 'compétences sur les mêmes personnes (' + ordre.join(', ') + ')');
+  return { ok: false, manque: manque.join(', ') };
 }
 
 function verifierEngin(engin, noms, d) {
-  const E = ENGINS[engin];
   const pers = noms.filter(Boolean).map(function (n) {
     return d.personnes[cleNom(n)] || { nom: n, comps: {}, stagiaire: false };
   }).filter(function (p) { return !p.stagiaire; });
-  const manque = [];
-  if (pers.length < E.effectif) manque.push('effectif ' + pers.length + '/' + E.effectif);
-  const r1 = E.roles[0], r2 = E.roles[1];
-  let ok12 = false;
-  for (let i = 0; i < pers.length && !ok12; i++) {
-    if (!pers[i].comps[r1]) continue;
-    for (let j = 0; j < pers.length; j++) if (j !== i && pers[j].comps[r2]) { ok12 = true; break; }
-  }
-  if (!ok12) {
-    const a1 = pers.some(function (p) { return p.comps[r1]; });
-    const a2 = pers.some(function (p) { return p.comps[r2]; });
-    if (!a1) manque.push('pas de ' + r1);
-    if (!a2) manque.push('pas de ' + r2);
-    if (a1 && a2) manque.push(r1 + ' et ' + r2 + ' = même personne');
-  }
-  return { ok: manque.length === 0, manque: manque.join(', ') };
+  return verifierPostes_(pers, ENGINS[engin].postes);
 }
 
 /** Texte et niveau « Engins armés » d'un créneau. */
@@ -1480,7 +1498,9 @@ function enginsDe_(c) {
       niveau: (c.poste !== null || epc) ? 'ok' : 'moyen', messages: cv.messages };
   }
   if (cv.seul && cv.seul.FPTSR && cv.seul.VSAV) return { texte: 'FPTSR ou VSAV', niveau: 'ko', messages: cv.messages };
-  return { texte: ['FPTSR', 'VSAV'].filter(function (e) { return !(cv.seul ? cv.seul[e] : cv[e]); }).join(' + ') + ' non armé', niveau: 'ko', messages: cv.messages };
+  const manque = ['FPTSR', 'VSAV'].filter(function (e) { return !(cv.seul ? cv.seul[e] : cv[e]); });
+  if (manque.length === 1 && manque[0] === 'FPTSR' && cv.SR) return { texte: 'FPTSR : secours routier seul', niveau: 'ko', messages: cv.messages };
+  return { texte: manque.join(' + ') + ' non armé', niveau: 'ko', messages: cv.messages };
 }
 
 // ----------------------- Dessin d'un mois -------------------------

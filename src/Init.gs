@@ -61,6 +61,8 @@ const INIT = {
     ['4', '2027-01-01', 'T2', 'Trinôme Emilien', 'BROYER Emilien', 'SANJUAN Maxime', 'REISSIER Titian'],
     ['4', '2027-01-01', 'T3', 'Trinôme Yann', 'LECKHEHAL Yann', 'DUROCHAT Guillaume', 'DAFFLON Manon'],
   ],
+  // Équipiers OD (VTU) + SAP (VSAV) seulement, pas incendie (les autres non stagiaires sont équipiers VSAV, VTU et incendie ; les stagiaires aucun)
+  sansIncendie: ['GRANGER Noé', 'COLOTTE Lisa', 'MESSON Sylvie'],
   // [Garde, Grade, Nom, Permis, Fonction, Stagiaire, cases (ORDRE_CASES : CA FPTSR, CA EPC, CA VSAV, CE, COD0, COD1, COD2, COD6), Remarque]
   // Tableau officiel « Équipe de garde » du 01/01/2027 + cases corrigées dans le fichier garde 2.
   effectif: [
@@ -275,8 +277,58 @@ function initEffectif(ss) {
     v.push([x[0], x[1], x[2], x[3], x[4], !!x[5]].concat(cases).concat([x[7]]));
   });
   sh.getRange(1, 1, v.length, ENTETE_EFFECTIF.length).setValues(v);
+  const cols = CASES_SUPPL.map(function (c) { return colonneEffectif_(ss, c); });
+  INIT.effectif.forEach(function (x, i) {
+    const comps = {};
+    String(x[6]).split('').forEach(function (b, k) { if (b === '1') comps[ORDRE_CASES[k]] = true; });
+    const o = casesSuppl_(x[2], fermeture(comps), compsDesCodes(x[4], x[3]), !!x[5]);
+    CASES_SUPPL.forEach(function (c, k) { sh.getRange(i + 2, cols[k]).setValue(o[c]); });
+  });
   formaterEffectif(ss);
   trierEffectif(ss);
+}
+
+/**
+ * CA SR et équipiers d'un agent, par défaut : CA SR si son chef d'agrès le permet (Fonction CA SR, CA FPTSR…) ;
+ * équipier VSAV, VTU et incendie pour tous, sauf les stagiaires (aucun) et la liste INIT.sansIncendie (VSAV + VTU seulement).
+ */
+function casesSuppl_(nom, comps, base, stagiaire) {
+  const sans = INIT.sansIncendie.indexOf(nom) >= 0;
+  const o = { 'CA SR': !!(comps['CA SR'] || base['CA SR']) };
+  o['Équipier VSAV'] = sans || !stagiaire;
+  o['Équipier VTU'] = sans || !stagiaire;
+  o['Équipier INC'] = !sans && !stagiaire;
+  return o;
+}
+
+/** Menu : ajoute à Effectif les cases « CA SR », « Équipier VSAV / VTU / INC », remplies d'après les règles habituelles. */
+function ajouterEquipiers() {
+  const ss = SpreadsheetApp.getActive();
+  if (!estProprietaire(ss)) return;
+  const ui = SpreadsheetApp.getUi();
+  const d0 = lireDonnees(ss);
+  if (CASES_SUPPL.every(function (c) { return d0.colEffectif[c]; })) { ui.alert('Les cases CA SR et équipiers existent déjà dans Effectif.'); return; }
+  if (ui.alert('Cases équipiers', 'Ajoute dans Effectif : CA SR, Équipier VSAV, Équipier VTU, Équipier INC. Tous les agents (hors stagiaires) sont équipiers VSAV, VTU et incendie, sauf ' +
+    INIT.sansIncendie.join(', ') + ' (VSAV + VTU). Continuer ?', ui.ButtonSet.OK_CANCEL) !== ui.Button.OK) return;
+  const n = migrerEquipiers_(ss);
+  ss.toast(n + ' agent(s) mis à jour. Pense à « Générer toute l\'année ».', '🚒 Planning', 8);
+}
+
+function migrerEquipiers_(ss) {
+  const d = lireDonnees(ss);
+  const nouvelles = CASES_SUPPL.filter(function (c) { return !d.colEffectif[c]; });
+  const cols = {};
+  nouvelles.forEach(function (c) { cols[c] = colonneEffectif_(ss, c); });
+  const sh = feuille(ss, ONGLET.EFFECTIF);
+  let n = 0;
+  Object.keys(d.personnes).forEach(function (k) {
+    const p = d.personnes[k];
+    const o = casesSuppl_(p.nom, p.comps, compsDesCodes(p.fonction, p.permis), p.stagiaire);
+    nouvelles.forEach(function (c) { sh.getRange(p.ligne, cols[c]).setValue(o[c]); });
+    n++;
+  });
+  invaliderCache_();
+  return n;
 }
 
 /** Mise en forme d'Effectif : listes, cases à cocher, couleurs du tableau officiel. */
@@ -515,11 +567,11 @@ function cocherDepuisCodes() {
   ss.toast(n + ' agent(s) mis à jour.', '🚒 Planning', 6);
 }
 
-/** Écrit les 8 cases d'un agent (avec ce qui en découle). */
+/** Écrit les cases de compétences d'un agent (avec ce qui en découle). */
 function ecrireCompetences(ss, d, p, comps) {
   const sh = feuille(ss, ONGLET.EFFECTIF);
   const tout = fermeture(comps);
-  ORDRE_CASES.forEach(function (c) {
+  CASES_FICHE.forEach(function (c) {
     const col = d.colEffectif[c];
     if (col) sh.getRange(p.ligne, col).setValue(!!tout[c]);
   });
