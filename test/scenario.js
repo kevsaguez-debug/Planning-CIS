@@ -710,7 +710,7 @@ test('Google Agenda : invitations créées, mises à jour au changement, retiré
   // mêmes événements que le lien iCal (titres), sur l'horizon de l'appli
   const auj = ev("Utilities.formatDate(new Date(), 'Europe/Paris', 'yyyy-MM-dd')"); // horloge de la maquette
   const d0 = planning();
-  const attendus = G.evenementsAgenda_(d0.d, d0.p, 'SAGUEZ Kevin', '1', auj, G.ajouterJours(auj, 120));
+  const attendus = G.evenementsAgenda_(d0.d, d0.p, 'SAGUEZ Kevin', '1', auj, G.ajouterJours(auj, ev('HORIZON_AGENDA')));
   assert.strictEqual(evs.length, attendus.length);
   const premier = attendus[0], e0 = evs.find(e => e.titre === premier.titre);
   assert(e0, premier.titre);

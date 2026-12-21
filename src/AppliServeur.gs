@@ -14,6 +14,7 @@
 const PROP_JETONS = 'JETONS';
 const LIB_ROLE = { POSTE: 'POSTÉ', AST1: 'AST 1', AST2: 'AST 2', AST3: 'AST 3', STAG: 'STAGIAIRE', ISP: 'ISP', DISPO: 'DISPO' };
 const HORIZON_JOURS = 120;
+const HORIZON_AGENDA = 183; // Google Agenda : 6 mois d'avance (le lien d'abonnement, lui, couvre toute l'année)
 
 // ======================= Pages & liens ============================
 
@@ -1838,7 +1839,7 @@ function evenementsAgenda_(d, planning, nom, maGarde, depuis, jusqua) {
 //
 // L'agent donne l'adresse de son compte Google dans l'appli : ses gardes arrivent dans son Google Agenda
 // comme des invitations, envoyées depuis un agenda dédié du propriétaire (« Gardes · … (synchro) »),
-// sans e-mail. Mises à jour quelques minutes après chaque recalcul (et chaque nuit), sur HORIZON_JOURS.
+// sans e-mail. Mises à jour quelques minutes après chaque recalcul (et chaque nuit), sur HORIZON_AGENDA.
 // Les adresses sont gardées dans les propriétés du script, jamais dans le classeur.
 
 const PROP_AGENDAS = 'AGENDAS_GOOGLE', PROP_AGENDA_ID = 'AGENDA_SYNCHRO_ID';
@@ -2151,7 +2152,7 @@ function empreinte_(t) {
 }
 
 /**
- * Met les agendas des inscrits en conformité avec le planning (de aujourd'hui à HORIZON_JOURS) :
+ * Met les agendas des inscrits en conformité avec le planning (de aujourd'hui à HORIZON_AGENDA) :
  * crée ce qui manque, retire ce qui a changé ou disparu. S'arrête au bout de « budget » ms et reprend ensuite.
  */
 function synchroAgendas_(ss, budget) {
@@ -2178,7 +2179,7 @@ function synchroAgendas_(ss, budget) {
     appliquerRemplacements(planning, d);
     evaluerCouverture(planning, d);
     const auj = Utilities.formatDate(new Date(), d.tz, 'yyyy-MM-dd');
-    const fin = ajouterJours(auj, HORIZON_JOURS);
+    const fin = ajouterJours(auj, HORIZON_AGENDA);
     const date = function (cle, h) {
       const k = ajouterJours(cle, Math.floor(h / 24)), x = h % 24;
       return Utilities.parseDate(k + ' ' + pad2(Math.floor(x)) + ':' + pad2(Math.round((x % 1) * 60)), d.tz, 'yyyy-MM-dd HH:mm');
