@@ -40,18 +40,20 @@ const COULEURS_GARDE = { '1': '#1e6fd9', '2': '#2e8b45', '3': '#e07b00', '4': '#
 const STATUTS_HORS_GARDE = ['Hors garde', 'En disponibilité', 'SPP', 'Chef de centre', 'Adjoint', 'SSSM', 'Parti'];
 
 /** Compétences suivies (cases de l'onglet Effectif). */
-const COMPETENCES = ['CA FPTSR', 'CA VSAV', 'CA EPC', 'COD0', 'COD1', 'COD2', 'COD6', "Chef d'équipe", 'CA SR', 'CA FDF', 'Équipier VSAV', 'Équipier VTU', 'Équipier INC', 'Équipier FDF', 'Équipier SR'];
+const COMPETENCES = ['CA TE', 'CA VSAV', 'CA EPC', 'COD0', 'COD1', 'COD2', 'COD6', "Chef d'équipe", 'CA SR', 'CA FDF', 'Équipier VSAV', 'Équipier OD', 'Équipier INC', 'Équipier FDF', 'Équipier SR'];
 /** Les 8 premières cases d'Effectif (positions fixes). */
-const ORDRE_CASES = ['CA FPTSR', 'CA EPC', 'CA VSAV', "Chef d'équipe", 'COD0', 'COD1', 'COD2', 'COD6'];
+const ORDRE_CASES = ['CA TE', 'CA EPC', 'CA VSAV', "Chef d'équipe", 'COD0', 'COD1', 'COD2', 'COD6'];
 /** Cases ajoutées après coup dans Effectif, repérées par leur titre (équipiers : VSAV = SAP, VTU = OD, INC = incendie, FDF = feux de forêt, SR = secours routier). */
-const EQUIPIERS = ['Équipier VSAV', 'Équipier VTU', 'Équipier INC', 'Équipier FDF', 'Équipier SR'];
+const EQUIPIERS = ['Équipier VSAV', 'Équipier OD', 'Équipier INC', 'Équipier FDF', 'Équipier SR'];
+/** Anciens titres de colonne encore lus (le temps du changement de nom dans Effectif). */
+const ANCIENS_TITRES = { 'CA TE': 'CA FPTSR', 'Équipier OD': 'Équipier VTU' };
 const CASES_SUPPL = ['CA SR', 'CA FDF'].concat(EQUIPIERS);
 /** Toutes les cases, par ordre croissant (colonnes d'Effectif et fiche) : équipiers, chef d'équipe, chefs d'agrès, puis permis. */
-const CASES_FICHE = EQUIPIERS.concat(["Chef d'équipe", 'CA VSAV', 'CA SR', 'CA FPTSR', 'CA EPC', 'CA FDF', 'COD0', 'COD1', 'COD2', 'COD6']);
+const CASES_FICHE = EQUIPIERS.concat(["Chef d'équipe", 'CA VSAV', 'CA SR', 'CA EPC', 'CA TE', 'CA FDF', 'COD0', 'COD1', 'COD2', 'COD6']);
 
 /** « Qui peut le plus peut le moins » : une compétence en inclut d'autres. */
 const INCLUT = {
-  'CA FPTSR': ['CA VSAV', 'CA SR'],
+  'CA TE': ['CA VSAV', 'CA SR'],
   'CA VSAV': ["Chef d'équipe"],
   'CA SR': ["Chef d'équipe"],
   'CA EPC': ["Chef d'équipe"],
@@ -62,7 +64,7 @@ const INCLUT = {
 
 /** Codes officiels du tableau « Équipe de garde » → compétences. */
 const FONCTIONS = {
-  'CA-TE': ['CA FPTSR', 'CA EPC'], 'CAFPT': ['CA FPTSR'], 'CASR/MEA': ['CA EPC', 'CA VSAV', 'CA SR'], 'CAMEA': ['CA EPC', 'CA VSAV'],
+  'CA-TE': ['CA TE', 'CA EPC'], 'CAFPT': ['CA TE'], 'CASR/MEA': ['CA EPC', 'CA VSAV', 'CA SR'], 'CAMEA': ['CA EPC', 'CA VSAV'],
   'CASR': ['CA VSAV', 'CA SR'], 'CA1E': ['CA VSAV'], 'CASUAP': ['CA VSAV'], 'CAOD': ["Chef d'équipe"], 'CE': ["Chef d'équipe"],
   'FI': [], 'INC': [], 'INC/MEA': [], 'SAP': [], 'PS': [], 'INT': [], 'OD': [],
 };
@@ -84,7 +86,7 @@ function compsDesCodes(fonction, permis) {
  * SR = le FPTSR en secours routier (3 personnes) ; il ne part pas en même temps que le FPTSR incendie.
  */
 const ENGINS = {
-  FPTSR: { postes: ['CA FPTSR', 'COD1', "Chef d'équipe", "Chef d'équipe", 'Équipier INC', 'Équipier INC'] },
+  FPTSR: { postes: ['CA TE', 'COD1', "Chef d'équipe", "Chef d'équipe", 'Équipier INC', 'Équipier INC'] },
   VSAV: { postes: ['CA VSAV', 'COD0', 'Équipier VSAV'] },
   EPC: { postes: ['CA EPC', 'COD6', null] },
   SR: { postes: ['CA SR', 'COD1', 'Équipier SR'] },
@@ -758,9 +760,10 @@ function lireDonnees(ss, depuisCache) {
   let h = 0;
   while (h < e.length && e[h].map(function (x) { return String(x).trim(); }).indexOf('Nom') < 0) h++;
   const ent = (e[h] || []).map(function (x) { return String(x).trim(); });
-  const col = function (n) { return ent.indexOf(n); };
+  const col = function (n) { const i = ent.indexOf(n); return i < 0 && ANCIENS_TITRES[n] ? ent.indexOf(ANCIENS_TITRES[n]) : i; };
   d.colEffectif = {};
   ent.forEach(function (n, j) { if (n) d.colEffectif[n] = j + 1; });
+  Object.keys(ANCIENS_TITRES).forEach(function (n) { if (!d.colEffectif[n] && d.colEffectif[ANCIENS_TITRES[n]]) d.colEffectif[n] = d.colEffectif[ANCIENS_TITRES[n]]; });
   const cNom = col('Nom'), cGarde = col('Garde') >= 0 ? col('Garde') : col('Équipe');
   const cPermis = col('Permis'), cFonc = col('Fonction'), cStag = col('Stagiaire'), cGrade = col('Grade'), cRem = col('Remarque'), cMail = col('Mail'), cAgenda = col(COL_AGENDA);
   const cTri = col(COL_TRINOME), cRole = col(COL_ROLE), cPrev = col(COL_PREVENU);
@@ -782,7 +785,7 @@ function lireDonnees(ss, depuisCache) {
     // Avant l'ajout des cases (CA SR, équipiers) : CA SR d'après le code Fonction ; tout le monde équipier
     if (col('CA SR') < 0 && compsDesCodes(fonction, permis)['CA SR']) comps['CA SR'] = true;
     if (!suiviEquipiers) EQUIPIERS.forEach(function (c) { comps[c] = true; });
-    if (col('Équipier SR') < 0 && comps['Équipier VTU']) comps['Équipier SR'] = true; // avant la case « Équipier SR » : comme VTU
+    if (col('Équipier SR') < 0 && comps['Équipier OD']) comps['Équipier SR'] = true; // avant la case « Équipier SR » : comme VTU
     const garde = cGarde >= 0 ? (gardeDe(e[i][cGarde]) || nettoyer(e[i][cGarde])) : '';
     d.personnes[cleNom(nom)] = {
       nom: nom, garde: garde, grade: cGrade >= 0 ? nettoyer(e[i][cGrade]) : '', fonction: fonction, permis: permis,
@@ -913,7 +916,7 @@ function genererTrinomes_(d) {
   };
   const rang = function (p) {
     const c = p.comps || {};
-    return (c['CA FPTSR'] ? 0 : c['CA VSAV'] || c['CA EPC'] ? 1 : c['Chef d\'équipe'] ? 2 : 3) * 1000 + (p.ligne || 0);
+    return (c['CA TE'] ? 0 : c['CA VSAV'] || c['CA EPC'] ? 1 : c['Chef d\'équipe'] ? 2 : 3) * 1000 + (p.ligne || 0);
   };
   const versionFeuille = function (g, x) { let v = null; (feuilleT[g] || []).forEach(function (y) { if (y.depuis <= x) v = y; }); return v; };
   const compo = function (g, x, precedente) {
@@ -1425,7 +1428,7 @@ function evaluerCouverture(planning, d) {
 
 /**
  * Armement avec tous les présents (postés + astreintes), comme au départ réel :
- * le FPTSR d'abord (6 : CA FPTSR + COD1 + 2 chefs d'équipe + 2 équipiers incendie), puis le VSAV (ou l'EPC)
+ * le FPTSR d'abord (6 : CA TE + COD1 + 2 chefs d'équipe + 2 équipiers incendie), puis le VSAV (ou l'EPC)
  * avec ceux qui restent. Si le FPTSR ne peut pas partir, les présents arment le VSAV / l'EPC.
  * Le secours routier (SR : CA SR + COD1 + équipier VTU) est vérifié à part : c'est le FPTSR en configuration réduite.
  */
@@ -1621,7 +1624,7 @@ function dessinerMois(ss, planning, d, mois) {
     V[L.engins - 1][col] = (e.niveau === 'ko' ? '⚠ ' : '') + e.texte;
     B[L.engins - 1][col] = COULEUR[e.niveau]; F[L.engins - 1][col] = COULEUR[e.niveau + 'Texte'];
     W[L.engins - 1][col] = 'bold';
-    N[L.engins - 1][col] = 'Tous les présents (postés + astreintes) : le FPTSR part d\'abord (6, dont CA FPTSR et COD1), ceux qui restent arment le VSAV (3) ou l\'EPC. FPTSR + VSAV ensemble = 9.' +
+    N[L.engins - 1][col] = 'Tous les présents (postés + astreintes) : le FPTSR part d\'abord (6, dont CA TE et COD1), ceux qui restent arment le VSAV (3) ou l\'EPC. FPTSR + VSAV ensemble = 9.' +
       (c.poste !== null ? '' : '\nVert : il reste de quoi armer VSAV ET EPC · Jaune : VSAV seulement') + ' · Rouge : minimum non tenu';
     if (c.couverture.messages.length) {
       V[L.alertes - 1][col] = c.couverture.messages.join('\n');

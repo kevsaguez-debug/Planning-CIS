@@ -50,7 +50,7 @@ test('lecture des données', () => {
   assert.strictEqual(d.gardes['2'].chef, 'RION Thierry');
   assert.strictEqual(d.gardes['2'].adjoint, 'GIGANTE Eric');
   eqJ(['3', '4'].map(g => d.gardes[g].chef + ' / ' + d.gardes[g].adjoint), ['LAMIRAL Frédéric / GARAUDE Cyril', 'BROYER Christophe / BROYER Emilien']);
-  assert(d.personnes[G.cleNom('SAGUEZ Kevin')].comps['CA FPTSR']);
+  assert(d.personnes[G.cleNom('SAGUEZ Kevin')].comps['CA TE']);
   assert(d.personnes[G.cleNom('BOSSET Cyril')].comps['COD0'], 'fermeture COD1 → COD0');
   assert.strictEqual(d.calendrier.filter(x => x.garde === '1').length, 85);
 });

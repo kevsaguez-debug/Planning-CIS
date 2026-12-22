@@ -63,7 +63,7 @@ const INIT = {
   ],
   // Équipiers OD (VTU) + SAP (VSAV) seulement, pas incendie (les autres non stagiaires sont équipiers VSAV, VTU et incendie ; les stagiaires aucun)
   sansIncendie: ['GRANGER Noé', 'COLOTTE Lisa', 'MESSON Sylvie'],
-  // [Garde, Grade, Nom, Permis, Fonction, Stagiaire, cases (ORDRE_CASES : CA FPTSR, CA EPC, CA VSAV, CE, COD0, COD1, COD2, COD6), Remarque]
+  // [Garde, Grade, Nom, Permis, Fonction, Stagiaire, cases (ORDRE_CASES : CA TE, CA EPC, CA VSAV, CE, COD0, COD1, COD2, COD6), Remarque]
   // Tableau officiel « Équipe de garde » du 01/01/2027 + cases corrigées dans le fichier garde 2.
   effectif: [
     ['1', 'ADC', 'SAGUEZ Kevin', 'COD TE', 'CA-TE', 0, '11111101', ''],
@@ -221,7 +221,7 @@ function initParametres(ss) {
     ['• Férié de semaine : rattaché au week-end le plus proche, chaque trinôme fait 12h postées. Vendredi férié : journée postée par le P3 de la nuit.', '', ''],
     ['• Le jour, le trinôme en AST1 est celui qui est en AST1 la nuit suivante.', '', ''],
     ['• Nuits de semaine : le trinôme qui sort d\'une nuit en AST1 passe en AST3, sinon AST2/AST3 équilibrés sur l\'année.', '', ''],
-    ['• Compétences : CA FPTSR ⊃ CA VSAV ⊃ Chef d\'équipe ; CA EPC ⊃ Chef d\'équipe ; COD2 et COD6 ⊃ COD1 ⊃ COD0.', '', ''],
+    ['• Compétences : CA TE ⊃ CA VSAV ⊃ Chef d\'équipe ; CA EPC ⊃ Chef d\'équipe ; COD2 et COD6 ⊃ COD1 ⊃ COD0.', '', ''],
   ];
   sh.getRange(1, 1, v.length, 3).setValues(v);
   sh.getRange(1, 1, 1, 3).merge().setFontWeight('bold').setFontSize(13).setBackground(COULEUR.titre).setFontColor('#ffffff');
@@ -284,16 +284,16 @@ function initEffectif(ss) {
 }
 
 /**
- * CA SR et équipiers d'un agent, par défaut : CA SR si son chef d'agrès le permet (Fonction CA SR, CA FPTSR…) ;
+ * CA SR et équipiers d'un agent, par défaut : CA SR si son chef d'agrès le permet (Fonction CA SR, CA TE…) ;
  * équipier VSAV, VTU, SR et incendie pour tous, sauf les stagiaires (aucun) et la liste INIT.sansIncendie (sans incendie) ; FDF à cocher.
  */
 function casesSuppl_(nom, comps, base, stagiaire) {
   const sans = INIT.sansIncendie.indexOf(nom) >= 0;
   const o = { 'CA SR': !!(comps['CA SR'] || base['CA SR']), 'CA FDF': !!comps['CA FDF'] };
   o['Équipier VSAV'] = sans || !stagiaire;
-  o['Équipier VTU'] = sans || !stagiaire;
+  o['Équipier OD'] = sans || !stagiaire;
   o['Équipier INC'] = !sans && !stagiaire;
-  o['Équipier SR'] = o['Équipier VTU']; // départ : comme VTU
+  o['Équipier SR'] = o['Équipier OD']; // départ : comme VTU
   o['Équipier FDF'] = !!comps['Équipier FDF'];  // à cocher par les chefs
   return o;
 }

@@ -13,16 +13,16 @@ const test = (nom, fn) => { fn(); ok++; console.log('✔ ' + nom); };
 const eff = () => ss.getSheetByName('Effectif');
 const entete = () => { const v = eff().v, h = v.findIndex(r => r.includes('Nom')); return { v, h, ent: v[h] }; };
 const ligne = nom => { const { v, h, ent } = entete(); return Object.fromEntries(ent.map((t, i) => [t, v.find(r => r[ent.indexOf('Nom')] === nom)[i]])); };
-const SUPPL = ['CA SR', 'CA FDF', 'Équipier VSAV', 'Équipier VTU', 'Équipier INC', 'Équipier FDF', 'Équipier SR'];
-const EQ3 = ['Équipier VSAV', 'Équipier VTU', 'Équipier INC'];
+const SUPPL = ['CA SR', 'CA FDF', 'Équipier VSAV', 'Équipier OD', 'Équipier INC', 'Équipier FDF', 'Équipier SR'];
+const EQ3 = ['Équipier VSAV', 'Équipier OD', 'Équipier INC'];
 
 // --- armement : personnes fictives ---
-const COMPS_EQ = { 'Équipier VSAV': true, 'Équipier VTU': true, 'Équipier INC': true, 'Équipier SR': true };
+const COMPS_EQ = { 'Équipier VSAV': true, 'Équipier OD': true, 'Équipier INC': true, 'Équipier SR': true };
 const pers = (nom, comps, stagiaire) => ({ nom, comps: G.fermeture(comps), stagiaire: !!stagiaire });
 const monde = liste => { const d = { personnes: {} }; liste.forEach(p => { d.personnes[G.cleNom(p.nom)] = p; }); return d; };
 const noms = d => Object.values(d.personnes).map(p => p.nom);
 const equipe = {
-  CA: pers('A CA', { 'CA FPTSR': true, 'COD0': true, ...COMPS_EQ }),
+  CA: pers('A CA', { 'CA TE': true, 'COD0': true, ...COMPS_EQ }),
   COD: pers('B COD', { 'COD1': true, ...COMPS_EQ }),
   CE1: pers('C CE', { "Chef d'équipe": true, ...COMPS_EQ }),
   CE2: pers('D CE', { "Chef d'équipe": true, ...COMPS_EQ }),
@@ -50,13 +50,13 @@ test('qui peut le plus peut le moins : un deuxième chef d\'agrès tient une pla
 });
 
 test('équipier sans incendie : compte pour le VSAV et le VTU, pas pour le FPTSR', () => {
-  const lisa = pers('I Lisa', { 'Équipier VSAV': true, 'Équipier VTU': true });
+  const lisa = pers('I Lisa', { 'Équipier VSAV': true, 'Équipier OD': true });
   const d = monde([equipe.CA, equipe.COD, equipe.CE1, equipe.CE2, equipe.EQ1, lisa]);
   const a = G.armement_(noms(d), d);
   assert(!a.fpt.ok);
   assert.strictEqual(a.fpt.manque, 'Équipier INC 1/2');
   // ... mais un chef d'équipe sans incendie reste chef d'équipe
-  const sylvie = pers('J Sylvie', { 'CA VSAV': true, 'Équipier VSAV': true, 'Équipier VTU': true });
+  const sylvie = pers('J Sylvie', { 'CA VSAV': true, 'Équipier VSAV': true, 'Équipier OD': true });
   const d2 = monde([equipe.CA, equipe.COD, equipe.CE1, sylvie, equipe.EQ1, equipe.EQ2]);
   assert(G.armement_(noms(d2), d2).fpt.ok);
 });
@@ -89,7 +89,7 @@ test('secours routier : COD1 + CA SR + équipier SR', () => {
   const b = G.armement_(noms(seul), seul);
   assert(!b.sr.ok);
   assert.strictEqual(b.sr.manque, 'pas de CA SR');
-  // un CA FPTSR est aussi CA SR
+  // un CA TE est aussi CA SR
   const f = monde([equipe.CA, equipe.COD, equipe.EQ1]);
   assert(G.armement_(noms(f), f).sr.ok);
 });
@@ -117,18 +117,31 @@ test('initialiser : colonnes CA SR et équipiers, remplies d\'après les règles
 
 test('Effectif : cases par ordre croissant (équipiers, chef d\'équipe, chefs d\'agrès, COD)', () => {
   const { ent } = entete();
-  eqJ(ent.slice(0, 22), ['Garde', 'Grade', 'Nom', 'Permis', 'Fonction', 'Stagiaire', 'Équipier VSAV', 'Équipier VTU', 'Équipier INC', 'Équipier FDF', 'Équipier SR',
-    "Chef d'équipe", 'CA VSAV', 'CA SR', 'CA FPTSR', 'CA EPC', 'CA FDF', 'COD0', 'COD1', 'COD2', 'COD6', 'Remarque']);
+  eqJ(ent.slice(0, 22), ['Garde', 'Grade', 'Nom', 'Permis', 'Fonction', 'Stagiaire', 'Équipier VSAV', 'Équipier OD', 'Équipier INC', 'Équipier FDF', 'Équipier SR',
+    "Chef d'équipe", 'CA VSAV', 'CA SR', 'CA EPC', 'CA TE', 'CA FDF', 'COD0', 'COD1', 'COD2', 'COD6', 'Remarque']);
 });
 
 let d;
+test('anciens titres de colonne (CA FPTSR, Équipier VTU) encore lus', () => {
+  const { v, h } = entete();
+  const ren = (de, vers) => { const i = v[h].indexOf(de); v[h][i] = vers; };
+  ren('CA TE', 'CA FPTSR'); ren('Équipier OD', 'Équipier VTU');
+  G.invaliderCache_();
+  const x = G.lireDonnees(ss);
+  assert(x.personnes[G.cleNom('SAGUEZ Kevin')].comps['CA TE']);
+  assert(x.personnes[G.cleNom('COLOTTE Lisa')].comps['Équipier OD']);
+  assert.strictEqual(x.colEffectif['CA TE'], x.colEffectif['CA FPTSR']);
+  ren('CA FPTSR', 'CA TE'); ren('Équipier VTU', 'Équipier OD');
+  G.invaliderCache_();
+});
+
 test('lecture : compétences équipiers et CA SR', () => {
   d = G.lireDonnees(ss);
   assert(d.equipiersSuivis);
   const c = n => d.personnes[G.cleNom(n)].comps;
   assert(c('COLOTTE Lisa')['Équipier VSAV'] && !c('COLOTTE Lisa')['Équipier INC']);
   assert(c('SAGUEZ Kevin')['CA SR'] && c('SAGUEZ Kevin')['Chef d\'équipe']);
-  assert(!c('GRANGER Baptiste')['Équipier VTU']);
+  assert(!c('GRANGER Baptiste')['Équipier OD']);
 });
 
 test('la garde 1 est armée toute l\'année avec les règles du FPTSR', () => {
@@ -180,7 +193,7 @@ test('fiche : cocher « Équipier INC » écrit la case ; nouvel agent : cases �
   assert.strictEqual(ligne('COLOTTE Lisa')['Équipier INC'], true);
   assert(!ch('COLOTTE Lisa').resume.includes('sans incendie'));
   G.apiEnregistrerAgent('tok0', { nouveau: true, nomFamille: 'Test', prenom: 'Alex', garde: '4', grade: 'SA1', permis: 'COD NO', fonction: 'INC', stagiaire: false, remarque: '',
-    comps: { 'Équipier VSAV': true, 'Équipier VTU': true, 'Équipier INC': true } });
+    comps: { 'Équipier VSAV': true, 'Équipier OD': true, 'Équipier INC': true } });
   eqJ(EQ3.map(t => ligne('TEST Alex')[t]), [true, true, true]);
 });
 
