@@ -40,14 +40,14 @@ const COULEURS_GARDE = { '1': '#1e6fd9', '2': '#2e8b45', '3': '#e07b00', '4': '#
 const STATUTS_HORS_GARDE = ['Hors garde', 'En disponibilité', 'SPP', 'Chef de centre', 'Adjoint', 'SSSM', 'Parti'];
 
 /** Compétences suivies (cases de l'onglet Effectif). */
-const COMPETENCES = ['CA FPTSR', 'CA VSAV', 'CA EPC', 'COD0', 'COD1', 'COD2', 'COD6', "Chef d'équipe", 'CA SR', 'Équipier VSAV', 'Équipier VTU', 'Équipier INC'];
+const COMPETENCES = ['CA FPTSR', 'CA VSAV', 'CA EPC', 'COD0', 'COD1', 'COD2', 'COD6', "Chef d'équipe", 'CA SR', 'CA FDF', 'Équipier VSAV', 'Équipier VTU', 'Équipier INC', 'Équipier FDF', 'Équipier SR'];
 /** Les 8 premières cases d'Effectif (positions fixes). */
 const ORDRE_CASES = ['CA FPTSR', 'CA EPC', 'CA VSAV', "Chef d'équipe", 'COD0', 'COD1', 'COD2', 'COD6'];
-/** Cases ajoutées à la suite dans Effectif, repérées par leur titre (équipiers : SAP = VSAV, OD = VTU, INC = incendie). */
-const EQUIPIERS = ['Équipier VSAV', 'Équipier VTU', 'Équipier INC'];
-const CASES_SUPPL = ['CA SR'].concat(EQUIPIERS);
-/** Toutes les cases, dans l'ordre d'affichage de la fiche. */
-const CASES_FICHE = ['CA FPTSR', 'CA EPC', 'CA VSAV', 'CA SR', "Chef d'équipe", 'COD0', 'COD1', 'COD2', 'COD6'].concat(EQUIPIERS);
+/** Cases ajoutées après coup dans Effectif, repérées par leur titre (équipiers : VSAV = SAP, VTU = OD, INC = incendie, FDF = feux de forêt, SR = secours routier). */
+const EQUIPIERS = ['Équipier VSAV', 'Équipier VTU', 'Équipier INC', 'Équipier FDF', 'Équipier SR'];
+const CASES_SUPPL = ['CA SR', 'CA FDF'].concat(EQUIPIERS);
+/** Toutes les cases, par ordre croissant (colonnes d'Effectif et fiche) : équipiers, chef d'équipe, chefs d'agrès, puis permis. */
+const CASES_FICHE = EQUIPIERS.concat(["Chef d'équipe", 'CA VSAV', 'CA SR', 'CA FPTSR', 'CA EPC', 'CA FDF', 'COD0', 'COD1', 'COD2', 'COD6']);
 
 /** « Qui peut le plus peut le moins » : une compétence en inclut d'autres. */
 const INCLUT = {
@@ -87,7 +87,7 @@ const ENGINS = {
   FPTSR: { postes: ['CA FPTSR', 'COD1', "Chef d'équipe", "Chef d'équipe", 'Équipier INC', 'Équipier INC'] },
   VSAV: { postes: ['CA VSAV', 'COD0', 'Équipier VSAV'] },
   EPC: { postes: ['CA EPC', 'COD6', null] },
-  SR: { postes: ['CA SR', 'COD1', 'Équipier VTU'] },
+  SR: { postes: ['CA SR', 'COD1', 'Équipier SR'] },
 };
 
 /** Types de créneaux : heures depuis minuit du jour J (31 = 07h à J+1). */
@@ -782,6 +782,7 @@ function lireDonnees(ss, depuisCache) {
     // Avant l'ajout des cases (CA SR, équipiers) : CA SR d'après le code Fonction ; tout le monde équipier
     if (col('CA SR') < 0 && compsDesCodes(fonction, permis)['CA SR']) comps['CA SR'] = true;
     if (!suiviEquipiers) EQUIPIERS.forEach(function (c) { comps[c] = true; });
+    if (col('Équipier SR') < 0 && comps['Équipier VTU']) comps['Équipier SR'] = true; // avant la case « Équipier SR » : comme VTU
     const garde = cGarde >= 0 ? (gardeDe(e[i][cGarde]) || nettoyer(e[i][cGarde])) : '';
     d.personnes[cleNom(nom)] = {
       nom: nom, garde: garde, grade: cGrade >= 0 ? nettoyer(e[i][cGrade]) : '', fonction: fonction, permis: permis,
@@ -1475,7 +1476,7 @@ function verifierPostes_(pers, postes) {
   });
   // Plusieurs compétences pourraient combler le manque : on cite la plus modeste (équipier avant chef d'équipe avant chef d'agrès)
   coince.sort(function (x, y) {
-    return Object.keys(fermeture({ [x[0]]: true })).length - Object.keys(fermeture({ [y[0]]: true })).length || CASES_FICHE.indexOf(y[0]) - CASES_FICHE.indexOf(x[0]);
+    return Object.keys(fermeture({ [x[0]]: true })).length - Object.keys(fermeture({ [y[0]]: true })).length || CASES_FICHE.indexOf(x[0]) - CASES_FICHE.indexOf(y[0]);
   });
   if (coince.length) manque.push(coince[0][1]);
   if (!manque.length) manque.push(ordre.length === 2 ? ordre[0] + ' et ' + ordre[1] + ' = même personne' : 'compétences sur les mêmes personnes (' + ordre.join(', ') + ')');

@@ -13,10 +13,11 @@ const test = (nom, fn) => { fn(); ok++; console.log('✔ ' + nom); };
 const eff = () => ss.getSheetByName('Effectif');
 const entete = () => { const v = eff().v, h = v.findIndex(r => r.includes('Nom')); return { v, h, ent: v[h] }; };
 const ligne = nom => { const { v, h, ent } = entete(); return Object.fromEntries(ent.map((t, i) => [t, v.find(r => r[ent.indexOf('Nom')] === nom)[i]])); };
-const SUPPL = ['CA SR', 'Équipier VSAV', 'Équipier VTU', 'Équipier INC'];
+const SUPPL = ['CA SR', 'CA FDF', 'Équipier VSAV', 'Équipier VTU', 'Équipier INC', 'Équipier FDF', 'Équipier SR'];
+const EQ3 = ['Équipier VSAV', 'Équipier VTU', 'Équipier INC'];
 
 // --- armement : personnes fictives ---
-const COMPS_EQ = { 'Équipier VSAV': true, 'Équipier VTU': true, 'Équipier INC': true };
+const COMPS_EQ = { 'Équipier VSAV': true, 'Équipier VTU': true, 'Équipier INC': true, 'Équipier SR': true };
 const pers = (nom, comps, stagiaire) => ({ nom, comps: G.fermeture(comps), stagiaire: !!stagiaire });
 const monde = liste => { const d = { personnes: {} }; liste.forEach(p => { d.personnes[G.cleNom(p.nom)] = p; }); return d; };
 const noms = d => Object.values(d.personnes).map(p => p.nom);
@@ -79,12 +80,12 @@ test('FPTSR + VSAV ensemble : 9 personnes', () => {
   assert.strictEqual(a8.vsav.manque, 'effectif 8/9');
 });
 
-test('secours routier : COD1 + CA SR + équipier VTU', () => {
+test('secours routier : COD1 + CA SR + équipier SR', () => {
   const ca = pers('O CA SR', { 'CA SR': true, ...COMPS_EQ });
-  const d = monde([ca, equipe.COD, pers('P EQ', { 'Équipier VTU': true })]);
+  const d = monde([ca, equipe.COD, pers('P EQ', { 'Équipier SR': true })]);
   const a = G.armement_(noms(d), d);
   assert(a.sr.ok && !a.fpt.ok);
-  const seul = monde([equipe.COD, pers('P EQ', { 'Équipier VTU': true }), pers('Q EQ', { 'Équipier VTU': true })]);
+  const seul = monde([equipe.COD, pers('P EQ', { 'Équipier SR': true }), pers('Q EQ', { 'Équipier SR': true })]);
   const b = G.armement_(noms(seul), seul);
   assert(!b.sr.ok);
   assert.strictEqual(b.sr.manque, 'pas de CA SR');
@@ -106,18 +107,18 @@ test('initialiser : colonnes CA SR et équipiers, remplies d\'après les règles
   const { ent } = entete();
   SUPPL.forEach(t => assert(ent.includes(t), t));
   const kev = ligne('SAGUEZ Kevin');
-  eqJ(SUPPL.map(t => kev[t]), [true, true, true, true]);
-  ['GRANGER Noé', 'COLOTTE Lisa', 'MESSON Sylvie'].forEach(n => eqJ(SUPPL.slice(1).map(t => ligne(n)[t]), [true, true, false], n));
-  eqJ(SUPPL.slice(1).map(t => ligne('GRANGER Baptiste')[t]), [false, false, false], 'autre stagiaire');
+  eqJ(['CA SR', 'Équipier INC', 'Équipier SR', 'Équipier FDF'].map(t => kev[t]), [true, true, true, false]);
+  ['GRANGER Noé', 'COLOTTE Lisa', 'MESSON Sylvie'].forEach(n => eqJ(EQ3.map(t => ligne(n)[t]), [true, true, false], n));
+  eqJ(EQ3.map(t => ligne('GRANGER Baptiste')[t]), [false, false, false], 'autre stagiaire');
   const turchet = ligne('TURCHET Clément');
   eqJ([turchet['CA SR'], turchet['Équipier INC']], [false, true]);
   assert.strictEqual(ligne('BONNEFOY Benoît')['CA SR'], true, 'Fonction CA SR/MEA');
 });
 
-test('Effectif : les cases sont groupées (CA SR après CA VSAV, équipiers avant Remarque)', () => {
+test('Effectif : cases par ordre croissant (équipiers, chef d\'équipe, chefs d\'agrès, COD)', () => {
   const { ent } = entete();
-  eqJ(ent.slice(0, 19), ['Garde', 'Grade', 'Nom', 'Permis', 'Fonction', 'Stagiaire', 'CA FPTSR', 'CA EPC', 'CA VSAV', 'CA SR', "Chef d'équipe", 'COD0', 'COD1', 'COD2', 'COD6',
-    'Équipier VSAV', 'Équipier VTU', 'Équipier INC', 'Remarque']);
+  eqJ(ent.slice(0, 22), ['Garde', 'Grade', 'Nom', 'Permis', 'Fonction', 'Stagiaire', 'Équipier VSAV', 'Équipier VTU', 'Équipier INC', 'Équipier FDF', 'Équipier SR',
+    "Chef d'équipe", 'CA VSAV', 'CA SR', 'CA FPTSR', 'CA EPC', 'CA FDF', 'COD0', 'COD1', 'COD2', 'COD6', 'Remarque']);
 });
 
 let d;
@@ -153,8 +154,8 @@ test('menu « Ajouter les cases » : mêmes valeurs qu\'à l\'initialisation, sa
   assert(n > 50);
   const { ent } = entete();
   SUPPL.forEach(t => assert(ent.includes(t), t));
-  eqJ(SUPPL.slice(1).map(t => ligne('COLOTTE Lisa')[t]), [true, true, false]);
-  eqJ(SUPPL.slice(1).map(t => ligne('GRANGER Baptiste')[t]), [false, false, false]);
+  eqJ(EQ3.map(t => ligne('COLOTTE Lisa')[t]), [true, true, false]);
+  eqJ(EQ3.map(t => ligne('GRANGER Baptiste')[t]), [false, false, false]);
   assert.strictEqual(ligne('BONNEFOY Benoît')['CA SR'], true);
   assert(G.lireDonnees(ss).equipiersSuivis);
 });
@@ -180,7 +181,7 @@ test('fiche : cocher « Équipier INC » écrit la case ; nouvel agent : cases �
   assert(!ch('COLOTTE Lisa').resume.includes('sans incendie'));
   G.apiEnregistrerAgent('tok0', { nouveau: true, nomFamille: 'Test', prenom: 'Alex', garde: '4', grade: 'SA1', permis: 'COD NO', fonction: 'INC', stagiaire: false, remarque: '',
     comps: { 'Équipier VSAV': true, 'Équipier VTU': true, 'Équipier INC': true } });
-  eqJ(SUPPL.slice(1).map(t => ligne('TEST Alex')[t]), [true, true, true]);
+  eqJ(EQ3.map(t => ligne('TEST Alex')[t]), [true, true, true]);
 });
 
 console.log('\n' + ok + ' tests OK');

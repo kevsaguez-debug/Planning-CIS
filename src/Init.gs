@@ -285,14 +285,16 @@ function initEffectif(ss) {
 
 /**
  * CA SR et équipiers d'un agent, par défaut : CA SR si son chef d'agrès le permet (Fonction CA SR, CA FPTSR…) ;
- * équipier VSAV, VTU et incendie pour tous, sauf les stagiaires (aucun) et la liste INIT.sansIncendie (VSAV + VTU seulement).
+ * équipier VSAV, VTU, SR et incendie pour tous, sauf les stagiaires (aucun) et la liste INIT.sansIncendie (sans incendie) ; FDF à cocher.
  */
 function casesSuppl_(nom, comps, base, stagiaire) {
   const sans = INIT.sansIncendie.indexOf(nom) >= 0;
-  const o = { 'CA SR': !!(comps['CA SR'] || base['CA SR']) };
+  const o = { 'CA SR': !!(comps['CA SR'] || base['CA SR']), 'CA FDF': !!comps['CA FDF'] };
   o['Équipier VSAV'] = sans || !stagiaire;
   o['Équipier VTU'] = sans || !stagiaire;
   o['Équipier INC'] = !sans && !stagiaire;
+  o['Équipier SR'] = o['Équipier VTU']; // départ : comme VTU
+  o['Équipier FDF'] = !!comps['Équipier FDF'];  // à cocher par les chefs
   return o;
 }
 
@@ -303,8 +305,8 @@ function ajouterEquipiers() {
   const ui = SpreadsheetApp.getUi();
   const d0 = lireDonnees(ss);
   if (CASES_SUPPL.every(function (c) { return d0.colEffectif[c]; })) { ui.alert('Les cases CA SR et équipiers existent déjà dans Effectif.'); return; }
-  if (ui.alert('Cases équipiers', 'Ajoute dans Effectif : CA SR, Équipier VSAV, Équipier VTU, Équipier INC. Tous les agents (hors stagiaires) sont équipiers VSAV, VTU et incendie, sauf ' +
-    INIT.sansIncendie.join(', ') + ' (VSAV + VTU). Continuer ?', ui.ButtonSet.OK_CANCEL) !== ui.Button.OK) return;
+  if (ui.alert('Cases équipiers', 'Ajoute dans Effectif : CA SR, CA FDF, Équipier VSAV / VTU / INC / FDF / SR. Tous les agents (hors stagiaires) sont équipiers VSAV, VTU, SR et incendie (FDF à cocher), sauf ' +
+    INIT.sansIncendie.join(', ') + ' (sans incendie). Continuer ?', ui.ButtonSet.OK_CANCEL) !== ui.Button.OK) return;
   const n = migrerEquipiers_(ss);
   ss.toast(n + ' agent(s) mis à jour. Pense à « Générer toute l\'année ».', '🚒 Planning', 8);
 }
