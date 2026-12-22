@@ -2110,10 +2110,12 @@ function agendaPartageIcs_(code) {
   return calendrierIcs_('Gardes de ' + prenom_(p.nom) + ' · ' + d.centre, evs);
 }
 
-function programmerSynchro_() {
+function programmerSynchro_(delaiMs) {
   const deja = ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === 'synchroAgendas'; });
-  if (!deja) ScriptApp.newTrigger('synchroAgendas').timeBased().after(1000).create(); // part dans la minute
+  if (!deja) ScriptApp.newTrigger('synchroAgendas').timeBased().after(delaiMs || 1000).create(); // par défaut : dans la minute
 }
+
+const PAUSE_AGENDA_MS = 45 * 60 * 1000; // Google a refusé (trop d'événements créés trop vite) : on laisse retomber avant de réessayer
 
 /** Déclencheur ponctuel. */
 function synchroAgendas() {
@@ -2127,7 +2129,9 @@ function synchroAgendasMenu() {
   PropertiesService.getScriptProperties().setProperty('SS_ID', ss.getId());
   const r = synchroAgendas_(ss, 240000);
   SpreadsheetApp.getUi().alert('📅 Google Agenda', r.abonnes + ' agent(s) inscrit(s) · ' + r.crees + ' événement(s) créé(s), ' + r.supprimes + ' retiré(s)' +
-    (r.reste ? ' · ' + r.reste + ' restant(s) : la suite part toute seule dans une minute.' : ' · à jour.') +
+    (r.pauseJusqua ? ' : Google a demandé d\'attendre, reprise automatique vers ' + Utilities.formatDate(new Date(r.pauseJusqua + 60000), ss.getSpreadsheetTimeZone(), 'HH\'h\'mm') + '.' :
+      r.panne ? ' · ' + r.reste + ' restant(s) : pause de 45 minutes, la suite repartira toute seule.' :
+      r.reste ? ' · ' + r.reste + ' restant(s) : la suite part toute seule dans une minute.' : ' · à jour.') +
     (r.panne ? '\n\nGoogle a refusé : ' + r.panne.slice(0, 250) : ''), SpreadsheetApp.getUi().ButtonSet.OK);
 }
 
@@ -2161,6 +2165,11 @@ function empreinte_(t) {
  */
 function synchroAgendas_(ss, budget) {
   const debut = Date.now();
+  const pause = Number(PropertiesService.getScriptProperties().getProperty('AGENDA_PAUSE') || 0);
+  if (pause > debut) { // Google nous a demandé d'attendre : insister prolongerait le blocage
+    programmerSynchro_(pause - debut + 60000);
+    return { abonnes: 0, crees: 0, supprimes: 0, reste: 1, pauseJusqua: pause };
+  }
   const lock = LockService.getUserLock(); // toutes les exécutions tournent avec le compte du propriétaire
   if (!lock.tryLock(1000)) { programmerSynchro_(); return { abonnes: 0, crees: 0, supprimes: 0, reste: 1 }; }
   try {
@@ -2238,11 +2247,17 @@ function synchroAgendas_(ss, budget) {
         const ev = cal.createEvent(v.titre, v.debut, v.fin, { description: v.desc, guests: v.email, sendInvites: false });
         ev.setTag('k', aCreer[i] + '#' + v.sig);
         crees++;
-        Utilities.sleep(100); // Google limite le rythme des créations d'événements
+        Utilities.sleep(500); // Google limite le rythme des créations d'événements
       }
     } catch (err) { panne = String(err); console.error('Synchro Google Agenda : ' + panne); } // quota Google : on reprendra plus tard
     const reste = aSupprimer.length - supprimes + aCreer.length - crees;
-    if (reste) programmerSynchro_();
+    if (panne) {
+      props.setProperty('AGENDA_PAUSE', String(Date.now() + PAUSE_AGENDA_MS));
+      programmerSynchro_(PAUSE_AGENDA_MS + 60000);
+    } else {
+      props.deleteProperty('AGENDA_PAUSE');
+      if (reste) programmerSynchro_();
+    }
     const r = { abonnes: Object.keys(abonnes).length, crees: crees, supprimes: supprimes, reste: reste, panne: panne };
     try { // pour comprendre une synchro qui n'avance pas : durée de chaque étape et dernière erreur de Google
       PropertiesService.getScriptProperties().setProperty('AGENDA_DERNIERE', JSON.stringify({ quand: new Date().toISOString(), crees: crees, supprimes: supprimes,
