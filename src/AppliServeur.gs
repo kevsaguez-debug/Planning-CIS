@@ -2115,12 +2115,25 @@ function programmerSynchro_(delaiMs) {
   if (!deja) ScriptApp.newTrigger('synchroAgendas').timeBased().after(delaiMs || 1000).create(); // par défaut : dans la minute
 }
 
+const SEUIL_NOTIF_AGENDA = 6; // au-delà, c'est un gros lot (régénération, nouveaux trinômes) : pas de notification
 const PAUSE_AGENDA_MS = 45 * 60 * 1000; // Google a refusé (trop d'événements créés trop vite) : on laisse retomber avant de réessayer
 
 /** Déclencheur ponctuel. */
 function synchroAgendas() {
   ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'synchroAgendas') ScriptApp.deleteTrigger(t); });
   synchroAgendas_(classeur_(), 270000);
+}
+
+/** Menu : active / coupe les notifications des agents pour leurs remplacements. */
+function notificationsAgendaMenu() {
+  const ui = SpreadsheetApp.getUi(), props = PropertiesService.getScriptProperties();
+  const actif = props.getProperty('AGENDA_NOTIFS') === '1';
+  const rep = ui.alert('🔔 Notifications des agents', 'Actuellement : ' + (actif ? 'ACTIVÉES' : 'COUPÉES') + '.\n\n' +
+    'Activées : un agent déjà à jour est prévenu quand une garde lui est ajoutée (remplacement). Les gros lots (nouveau planning, nouveaux trinômes) restent silencieux.\n\n' +
+    (actif ? 'Couper les notifications ?' : 'Activer les notifications ? À faire une fois le planning entièrement poussé dans les agendas.'), ui.ButtonSet.YES_NO);
+  if (rep !== ui.Button.YES) return;
+  props.setProperty('AGENDA_NOTIFS', actif ? '0' : '1');
+  ui.alert('🔔 Notifications des agents', actif ? 'Notifications coupées.' : 'Notifications activées pour les remplacements.', ui.ButtonSet.OK);
 }
 
 /** Menu : synchronise tout de suite (et fait accepter l'accès à Google Agenda la première fois). */
@@ -2231,6 +2244,16 @@ function synchroAgendas_(ss, budget) {
       .sort(function (x, y) { return voulu[x].jour < voulu[y].jour ? -1 : voulu[x].jour > voulu[y].jour ? 1 : 0; });
     let crees = 0, supprimes = 0, panne = '';
     const temps = function () { return Date.now() - debut < budget; };
+    // Notifications : coupées tant que le planning n'est pas entièrement poussé (réglage du menu), puis seulement pour
+    // les agents déjà à jour et pour un petit nombre de changements (un remplacement), jamais pour un gros lot.
+    const notifsActives = props.getProperty('AGENDA_NOTIFS') === '1';
+    let base = []; try { base = JSON.parse(props.getProperty('AGENDA_BASE') || '[]'); } catch (e) { base = []; }
+    const nCreer = {};
+    aCreer.forEach(function (k) { const q = k.split('|')[0]; nCreer[q] = (nCreer[q] || 0) + 1; });
+    const notifier = function (k) {
+      const q = k.split('|')[0];
+      return notifsActives && base.indexOf(q) >= 0 && nCreer[q] <= SEUIL_NOTIF_AGENDA;
+    };
     try {
       const refusees = adressesRefusees_();
       const versRefusee = function (ev) {
@@ -2244,7 +2267,7 @@ function synchroAgendas_(ss, budget) {
       }
       for (let i = 0; i < aCreer.length && temps(); i++) {
         const v = voulu[aCreer[i]];
-        const ev = cal.createEvent(v.titre, v.debut, v.fin, { description: v.desc, guests: v.email, sendInvites: false });
+        const ev = cal.createEvent(v.titre, v.debut, v.fin, { description: v.desc, guests: v.email, sendInvites: notifier(aCreer[i]) });
         ev.setTag('k', aCreer[i] + '#' + v.sig);
         crees++;
         Utilities.sleep(500); // Google limite le rythme des créations d'événements
@@ -2257,6 +2280,10 @@ function synchroAgendas_(ss, budget) {
     } else {
       props.deleteProperty('AGENDA_PAUSE');
       if (reste) programmerSynchro_();
+      else { // tout est poussé : ces agents sont « à jour », leurs prochains remplacements pourront être notifiés
+        Object.keys(voulu).forEach(function (k) { const q = k.split('|')[0]; if (q.indexOf('~P') < 0 && base.indexOf(q) < 0) base.push(q); });
+        props.setProperty('AGENDA_BASE', JSON.stringify(base));
+      }
     }
     const r = { abonnes: Object.keys(abonnes).length, crees: crees, supprimes: supprimes, reste: reste, panne: panne };
     try { // pour comprendre une synchro qui n'avance pas : durée de chaque étape et dernière erreur de Google

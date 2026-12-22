@@ -45,4 +45,32 @@ test('après la pause, la synchro reprend et termine sans doublon', () => {
   assert.strictEqual(r.crees + r.supprimes, 0, 'rien à refaire');
   assert.strictEqual(nbEvenements(), avant, 'pas de doublon');
 });
+
+const invitations = () => { let n = 0; Object.values(G.__agendas).forEach(a => a.evs.forEach(e => { if (!e.suppr && e.o.sendInvites) n++; })); return n; };
+const toutSupprimer = () => { Object.values(G.__agendas).forEach(a => a.evs.forEach(e => { e.suppr = true; })); G.invaliderCache_(); };
+const props = () => G.PropertiesService.getScriptProperties();
+
+test('notifications coupées par défaut : aucune invitation envoyée', () => {
+  toutSupprimer();
+  let r, t = 0; do { r = G.synchroAgendas_(ss, 600000); t++; } while (r.reste > 0 && t < 20);
+  assert.ok(nbEvenements() > 0);
+  assert.strictEqual(invitations(), 0);
+});
+
+test('notifications activées : un petit changement notifie, un gros lot reste silencieux', () => {
+  props().setProperty('AGENDA_NOTIFS', '1');
+  // petit changement : on retire 2 événements de l'agent, ils sont recréés avec invitation
+  const evs = Object.values(G.__agendas)[0].evs.filter(e => !e.suppr);
+  evs.slice(0, 2).forEach(e => { e.suppr = true; });
+  G.invaliderCache_();
+  const r = G.synchroAgendas_(ss, 600000);
+  assert.strictEqual(r.crees, 2);
+  assert.strictEqual(invitations(), 2, 'les 2 recréés sont notifiés');
+  // gros lot : tout est recréé, aucune nouvelle invitation
+  const avant = invitations();
+  toutSupprimer();
+  let r2, t = 0; do { r2 = G.synchroAgendas_(ss, 600000); t++; } while (r2.reste > 0 && t < 20);
+  assert.strictEqual(invitations(), 0, 'gros lot silencieux');
+});
+
 console.log(ok + ' tests OK');
