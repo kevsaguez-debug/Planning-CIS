@@ -2127,7 +2127,8 @@ function synchroAgendasMenu() {
   PropertiesService.getScriptProperties().setProperty('SS_ID', ss.getId());
   const r = synchroAgendas_(ss, 240000);
   SpreadsheetApp.getUi().alert('📅 Google Agenda', r.abonnes + ' agent(s) inscrit(s) · ' + r.crees + ' événement(s) créé(s), ' + r.supprimes + ' retiré(s)' +
-    (r.reste ? ' · ' + r.reste + ' restant(s) : la suite part toute seule dans une minute.' : ' · à jour.'), SpreadsheetApp.getUi().ButtonSet.OK);
+    (r.reste ? ' · ' + r.reste + ' restant(s) : la suite part toute seule dans une minute.' : ' · à jour.') +
+    (r.panne ? '\n\nGoogle a refusé : ' + r.panne.slice(0, 250) : ''), SpreadsheetApp.getUi().ButtonSet.OK);
 }
 
 function agendaSynchro_(ss, creer) {
@@ -2181,6 +2182,7 @@ function synchroAgendas_(ss, budget) {
     const planning = construirePlanning(d);
     appliquerRemplacements(planning, d);
     evaluerCouverture(planning, d);
+    const msPlanning = Date.now() - debut;
     const auj = Utilities.formatDate(new Date(), d.tz, 'yyyy-MM-dd');
     const fin = ajouterJours(auj, HORIZON_AGENDA);
     const date = function (cle, h) {
@@ -2200,7 +2202,7 @@ function synchroAgendas_(ss, budget) {
           const cle = k.replace(/\s+/g, '_') + dest[1] + '|' + e.uid.replace(/-/g, '|');
           const desc = e.desc + '\n\nInvitation automatique : ne réponds pas Oui / Non, ça ne change rien au planning.';
           voulu[cle] = { titre: e.titre, debut: date(e.cle, e.d), fin: date(e.cle, e.f), desc: desc, email: dest[0], jour: e.cle,
-            sig: empreinte_([e.titre, e.cle, e.d, e.f, desc, dest[0]].join('|')) };
+            sig: empreinte_([e.titre, e.cle, e.d, e.f, desc.replace(/\nEngins : [^\n]*/, ''), dest[0]].join('|')) };
         });
       });
     });
@@ -2215,6 +2217,7 @@ function synchroAgendas_(ss, budget) {
       if (!voulu[cle] || voulu[cle].sig !== sig || existe[cle]) aSupprimer.push(ev);
       else existe[cle] = true;
     });
+    const msLecture = Date.now() - debut;
     const aCreer = Object.keys(voulu).filter(function (k) { return !existe[k]; })
       .sort(function (x, y) { return voulu[x].jour < voulu[y].jour ? -1 : voulu[x].jour > voulu[y].jour ? 1 : 0; });
     let crees = 0, supprimes = 0, panne = '';
@@ -2235,11 +2238,17 @@ function synchroAgendas_(ss, budget) {
         const ev = cal.createEvent(v.titre, v.debut, v.fin, { description: v.desc, guests: v.email, sendInvites: false });
         ev.setTag('k', aCreer[i] + '#' + v.sig);
         crees++;
+        Utilities.sleep(100); // Google limite le rythme des créations d'événements
       }
     } catch (err) { panne = String(err); console.error('Synchro Google Agenda : ' + panne); } // quota Google : on reprendra plus tard
     const reste = aSupprimer.length - supprimes + aCreer.length - crees;
     if (reste) programmerSynchro_();
-    return { abonnes: Object.keys(abonnes).length, crees: crees, supprimes: supprimes, reste: reste, panne: panne };
+    const r = { abonnes: Object.keys(abonnes).length, crees: crees, supprimes: supprimes, reste: reste, panne: panne };
+    try { // pour comprendre une synchro qui n'avance pas : durée de chaque étape et dernière erreur de Google
+      PropertiesService.getScriptProperties().setProperty('AGENDA_DERNIERE', JSON.stringify({ quand: new Date().toISOString(), crees: crees, supprimes: supprimes,
+        aSupprimer: aSupprimer.length, aCreer: aCreer.length, existants: Object.keys(existe).length, msPlanning: msPlanning, msLecture: msLecture, msTotal: Date.now() - debut, panne: panne.slice(0, 300) }));
+    } catch (e) { /* jamais bloquant */ }
+    return r;
   } finally { lock.releaseLock(); }
 }
 

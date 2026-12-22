@@ -202,6 +202,7 @@ function creerContexte(ss) {
     },
     ScriptApp: { getProjectTriggers: () => ctx.__declencheurs.map(n => ({ getHandlerFunction: () => n })), deleteTrigger(t) { ctx.__declencheurs.splice(ctx.__declencheurs.indexOf(t.getHandlerFunction()), 1); }, newTrigger: n => chainable({ create() { if (n === 'repriseRecalcul' || n === 'synchroAgendas') ctx.__declencheurs.push(n); } }), getService: () => ({ getUrl: () => 'https://script.google.com/macros/s/TEST/exec' }) },
     Utilities: {
+      sleep: () => {},
       formatDate, getUuid: () => require('crypto').randomUUID(),
       // « yyyy-MM-dd HH:mm » dans le fuseau tz (Europe/Paris)
       parseDate: (t, tz, fmt) => {
