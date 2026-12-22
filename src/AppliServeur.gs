@@ -1401,7 +1401,6 @@ function apiEnregistrerAgent(jeton, data) {
     const garde = gardeDe(data.garde) || nettoyer(data.garde);
     if (GARDES_IDS.concat(STATUTS_HORS_GARDE).indexOf(garde) < 0) throw new Error('Garde inconnue : ' + garde);
     const comps = fermeture(data.comps || {});
-    const cases = ORDRE_CASES.map(function (c) { return !!comps[c]; });
     const avert = [];
     let moisDepart = null; // jour de départ d'un trinôme : les mois suivants sont recalculés
     let nom, garDeJournal;
@@ -1414,9 +1413,9 @@ function apiEnregistrerAgent(jeton, data) {
       if (d.personnes[cleNom(nom)]) throw new Error(nom + ' existe déjà dans l\'effectif.');
       if (!ctx.superAdmin && !(/^[1-4]$/.test(garde) && peutGerer_(ctx, garde))) throw new Error('Tu peux ajouter un agent seulement dans ta garde.');
       const ligne = premiereLigneLibre_(sh, d.colEffectif['Nom'] || 3);
-      sh.getRange(ligne, 1, 1, ENTETE_EFFECTIF.length).setValues([[garde, nettoyer(data.grade), nom, nettoyer(data.permis), nettoyer(data.fonction), !!data.stagiaire]
-        .concat(cases).concat([nettoyer(data.remarque)])]);
-      CASES_SUPPL.forEach(function (c) { if (d.colEffectif[c]) sh.getRange(ligne, d.colEffectif[c]).setValue(!!comps[c]); });
+      sh.getRange(ligne, 1, 1, 6).setValues([[garde, nettoyer(data.grade), nom, nettoyer(data.permis), nettoyer(data.fonction), !!data.stagiaire]]);
+      ORDRE_CASES.concat(CASES_SUPPL).forEach(function (c) { if (d.colEffectif[c]) sh.getRange(ligne, d.colEffectif[c]).setValue(!!comps[c]); }); // par titre : l'ordre des colonnes importe peu
+      if (d.colEffectif['Remarque']) sh.getRange(ligne, d.colEffectif['Remarque']).setValue(nettoyer(data.remarque));
       journaliser(ss, ctx.nom, garde, nom, 'Nouvel agent : ' + [libGarde(garde), data.grade, data.fonction, data.permis, data.stagiaire ? 'stagiaire' : ''].filter(String).join(' · '));
       garDeJournal = garde;
       trierEffectif(ss);

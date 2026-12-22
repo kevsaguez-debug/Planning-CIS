@@ -114,6 +114,12 @@ test('initialiser : colonnes CA SR et équipiers, remplies d\'après les règles
   assert.strictEqual(ligne('BONNEFOY Benoît')['CA SR'], true, 'Fonction CA SR/MEA');
 });
 
+test('Effectif : les cases sont groupées (CA SR après CA VSAV, équipiers avant Remarque)', () => {
+  const { ent } = entete();
+  eqJ(ent.slice(0, 19), ['Garde', 'Grade', 'Nom', 'Permis', 'Fonction', 'Stagiaire', 'CA FPTSR', 'CA EPC', 'CA VSAV', 'CA SR', "Chef d'équipe", 'COD0', 'COD1', 'COD2', 'COD6',
+    'Équipier VSAV', 'Équipier VTU', 'Équipier INC', 'Remarque']);
+});
+
 let d;
 test('lecture : compétences équipiers et CA SR', () => {
   d = G.lireDonnees(ss);

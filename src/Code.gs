@@ -118,7 +118,7 @@ const ISP_DISPO = '🩺 ISP disponible'; // colonne « Absent » : l'infirmier (
 function estIsp_(p) { return !!(p && /^ISP/i.test(p.grade || '')); }
 const ENTETE_REMP = ['Date', 'Garde', 'Créneau', 'Absent', 'Remplacé par', 'Début\n(si partiel)', 'Fin\n(si partiel)', 'Commentaire', 'Vérification (auto)', 'Déclaré par', 'Validation\n(renforts)'];
 const COL_REMP = { date: 1, garde: 2, creneau: 3, absent: 4, remplacant: 5, debut: 6, fin: 7, commentaire: 8, verif: 9, par: 10, validation: 11 };
-const ENTETE_EFFECTIF = ['Garde', 'Grade', 'Nom', 'Permis', 'Fonction', 'Stagiaire'].concat(ORDRE_CASES).concat(['Remarque']);
+const ENTETE_EFFECTIF = ['Garde', 'Grade', 'Nom', 'Permis', 'Fonction', 'Stagiaire'].concat(CASES_FICHE).concat(['Remarque']);
 const ENTETE_GARDES = ['Garde', 'Active', 'Couleur', 'Chef de garde', 'Adjoint', 'Stagiaire par défaut',
   'AST1 le mardi', 'AST1 le mercredi', 'AST1 le jeudi', 'AST1 du 1er lundi\n(puis tourne)', 'AST1 du 1er week-end\n(puis tourne)', 'Prévenus des absences\n(noms de l\'effectif)', 'Planning jusqu\'au', 'Tableur de la garde'];
 const ENTETE_TRI = ['Garde', 'À partir du', 'Trinôme', 'Nom affiché', 'Membre 1 (chef d\'agrès)', 'Membre 2', 'Membre 3'];

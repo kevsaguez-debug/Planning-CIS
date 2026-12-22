@@ -273,17 +273,12 @@ function initEffectif(ss) {
   const sh = ss.insertSheet(ONGLET.EFFECTIF);
   const v = [ENTETE_EFFECTIF];
   INIT.effectif.forEach(function (x) {
-    const cases = String(x[6]).split('').map(function (b) { return b === '1'; });
-    v.push([x[0], x[1], x[2], x[3], x[4], !!x[5]].concat(cases).concat([x[7]]));
-  });
-  sh.getRange(1, 1, v.length, ENTETE_EFFECTIF.length).setValues(v);
-  const cols = CASES_SUPPL.map(function (c) { return colonneEffectif_(ss, c); });
-  INIT.effectif.forEach(function (x, i) {
     const comps = {};
     String(x[6]).split('').forEach(function (b, k) { if (b === '1') comps[ORDRE_CASES[k]] = true; });
     const o = casesSuppl_(x[2], fermeture(comps), compsDesCodes(x[4], x[3]), !!x[5]);
-    CASES_SUPPL.forEach(function (c, k) { sh.getRange(i + 2, cols[k]).setValue(o[c]); });
+    v.push([x[0], x[1], x[2], x[3], x[4], !!x[5]].concat(CASES_FICHE.map(function (c) { return CASES_SUPPL.indexOf(c) >= 0 ? o[c] : !!comps[c]; })).concat([x[7]]));
   });
+  sh.getRange(1, 1, v.length, ENTETE_EFFECTIF.length).setValues(v);
   formaterEffectif(ss);
   trierEffectif(ss);
 }
@@ -340,7 +335,7 @@ function formaterEffectif(ss) {
   sh.getRange(2, 1, n, 1).setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(GARDES_IDS.concat(STATUTS_HORS_GARDE), true).setAllowInvalid(true).build());
   sh.getRange(2, 4, n, 1).setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(LISTE_PERMIS, true).setAllowInvalid(true).build());
   sh.getRange(2, 5, n, 1).setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(LISTE_FONCTIONS, true).setAllowInvalid(true).build());
-  sh.getRange(2, 6, n, 1 + ORDRE_CASES.length).insertCheckboxes();
+  sh.getRange(2, 6, n, 1 + CASES_FICHE.length).insertCheckboxes();
   sh.getRange(2, 1, n, nc).setHorizontalAlignment('center').setFontSize(10);
   sh.getRange(2, 3, n, 1).setHorizontalAlignment('left');
   sh.getRange(2, nc, n, 1).setHorizontalAlignment('left');
@@ -358,7 +353,7 @@ function formaterEffectif(ss) {
   sh.setConditionalFormatRules(regles);
   sh.setFrozenRows(1);
   sh.setColumnWidth(1, 110); sh.setColumnWidth(2, 60); sh.setColumnWidth(3, 220); sh.setColumnWidths(4, 2, 95);
-  sh.setColumnWidths(6, 1 + ORDRE_CASES.length, 74); sh.setColumnWidth(nc, 280);
+  sh.setColumnWidths(6, 1 + CASES_FICHE.length, 74); sh.setColumnWidth(nc, 280);
   sh.getRange(1, 1).setNote('1 à 4 = garde de l\'agent. Sinon : Hors garde, En disponibilité, SPP, Chef de centre, Adjoint, SSSM, Parti (garde l\'historique sans apparaître dans les listes).');
   sh.getRange(1, 7).setNote('Les cases font foi pour le planning et l\'appli. Les chefs les modifient depuis l\'appli (Mon équipe).');
   if (sh.getFilter()) sh.getFilter().remove();
