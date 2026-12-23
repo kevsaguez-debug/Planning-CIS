@@ -2116,6 +2116,8 @@ function programmerSynchro_(delaiMs) {
 }
 
 const SEUIL_NOTIF_AGENDA = 6; // au-delà, c'est un gros lot (régénération, nouveaux trinômes) : pas de notification
+const MAX_CREATIONS_PASSE = 60, ENTRE_PASSES_MS = 5 * 60 * 1000; // créations par petits paquets : Google limite le rythme
+const PAUSE_AGENDA_MAX_MS = 12 * 3600 * 1000; // la pause double à chaque nouveau refus (45 min, 1 h 30, 3 h…), jusqu'à 12 h
 const PAUSE_AGENDA_MS = 45 * 60 * 1000; // Google a refusé (trop d'événements créés trop vite) : on laisse retomber avant de réessayer
 
 /** Déclencheur ponctuel. */
@@ -2143,7 +2145,7 @@ function synchroAgendasMenu() {
   const r = synchroAgendas_(ss, 240000);
   SpreadsheetApp.getUi().alert('📅 Google Agenda', r.abonnes + ' agent(s) inscrit(s) · ' + r.crees + ' événement(s) créé(s), ' + r.supprimes + ' retiré(s)' +
     (r.pauseJusqua ? ' : Google a demandé d\'attendre, reprise automatique vers ' + Utilities.formatDate(new Date(r.pauseJusqua + 60000), ss.getSpreadsheetTimeZone(), 'HH\'h\'mm') + '.' :
-      r.panne ? ' · ' + r.reste + ' restant(s) : pause de 45 minutes, la suite repartira toute seule.' :
+      r.panne ? ' · ' + r.reste + ' restant(s) : Google bloque encore, pause automatique (elle s\'allonge à chaque refus), la suite repartira toute seule.' :
       r.reste ? ' · ' + r.reste + ' restant(s) : la suite part toute seule dans une minute.' : ' · à jour.') +
     (r.panne ? '\n\nGoogle a refusé : ' + r.panne.slice(0, 250) : ''), SpreadsheetApp.getUi().ButtonSet.OK);
 }
@@ -2181,7 +2183,8 @@ function synchroAgendas_(ss, budget) {
   const pause = Number(PropertiesService.getScriptProperties().getProperty('AGENDA_PAUSE') || 0);
   if (pause > debut) { // Google nous a demandé d'attendre : insister prolongerait le blocage
     programmerSynchro_(pause - debut + 60000);
-    return { abonnes: 0, crees: 0, supprimes: 0, reste: 1, pauseJusqua: pause };
+    let nb = 0; try { nb = Object.keys(abonnesAgenda_()).length; } catch (e) { nb = 0; }
+    return { abonnes: nb, crees: 0, supprimes: 0, reste: 1, pauseJusqua: pause };
   }
   const lock = LockService.getUserLock(); // toutes les exécutions tournent avec le compte du propriétaire
   if (!lock.tryLock(1000)) { programmerSynchro_(); return { abonnes: 0, crees: 0, supprimes: 0, reste: 1 }; }
@@ -2265,7 +2268,7 @@ function synchroAgendas_(ss, budget) {
         if (versRefusee(aSupprimer[i])) aSupprimer[i].deleteTag('k'); else aSupprimer[i].deleteEvent();
         supprimes++;
       }
-      for (let i = 0; i < aCreer.length && temps(); i++) {
+      for (let i = 0; i < aCreer.length && temps() && crees < MAX_CREATIONS_PASSE; i++) {
         const v = voulu[aCreer[i]];
         const ev = cal.createEvent(v.titre, v.debut, v.fin, { description: v.desc, guests: v.email, sendInvites: notifier(aCreer[i]) });
         ev.setTag('k', aCreer[i] + '#' + v.sig);
@@ -2275,11 +2278,15 @@ function synchroAgendas_(ss, budget) {
     } catch (err) { panne = String(err); console.error('Synchro Google Agenda : ' + panne); } // quota Google : on reprendra plus tard
     const reste = aSupprimer.length - supprimes + aCreer.length - crees;
     if (panne) {
-      props.setProperty('AGENDA_PAUSE', String(Date.now() + PAUSE_AGENDA_MS));
-      programmerSynchro_(PAUSE_AGENDA_MS + 60000);
+      const n = Number(props.getProperty('AGENDA_ECHECS') || 0) + 1;
+      const pauseMs = Math.min(PAUSE_AGENDA_MS * Math.pow(2, n - 1), PAUSE_AGENDA_MAX_MS);
+      props.setProperty('AGENDA_ECHECS', String(n));
+      props.setProperty('AGENDA_PAUSE', String(Date.now() + pauseMs));
+      programmerSynchro_(pauseMs + 60000);
     } else {
       props.deleteProperty('AGENDA_PAUSE');
-      if (reste) programmerSynchro_();
+      if (crees > 0 || !reste) props.deleteProperty('AGENDA_ECHECS');
+      if (reste) programmerSynchro_(crees >= MAX_CREATIONS_PASSE ? ENTRE_PASSES_MS : 1000);
       else { // tout est poussé : ces agents sont « à jour », leurs prochains remplacements pourront être notifiés
         Object.keys(voulu).forEach(function (k) { const q = k.split('|')[0]; if (q.indexOf('~P') < 0 && base.indexOf(q) < 0) base.push(q); });
         props.setProperty('AGENDA_BASE', JSON.stringify(base));

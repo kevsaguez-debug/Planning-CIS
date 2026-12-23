@@ -31,11 +31,23 @@ test('Google refuse la création : pause, aucun nouvel essai avant la fin', () =
   assert.strictEqual(G.__appelsAgenda, appels, 'aucun appel à Google pendant la pause');
 });
 
+test('le refus suivant double la pause', () => {
+  const props = G.PropertiesService.getScriptProperties();
+  assert.strictEqual(props.getProperty('AGENDA_ECHECS'), '1');
+  setHorloge(new Date('2026-12-20T11:00:00+01:00')); // pause de 45 min passée
+  G.invaliderCache_();
+  const r = G.synchroAgendas_(ss, 60000);
+  assert.ok(r.panne);
+  assert.strictEqual(props.getProperty('AGENDA_ECHECS'), '2');
+  const dur = Number(props.getProperty('AGENDA_PAUSE')) - new Date('2026-12-20T11:00:00+01:00').getTime();
+  assert.ok(Math.abs(dur - 90 * 60 * 1000) < 120000, 'pause d\'environ 1 h 30');
+});
+
 test('après la pause, la synchro reprend et termine sans doublon', () => {
-  setHorloge(new Date('2026-12-20T11:30:00+01:00'));
+  setHorloge(new Date('2026-12-20T14:00:00+01:00'));
   Object.values(G.__agendas).forEach(a => { a.createEvent = a.createOrig; });
   let r, tours = 0;
-  do { r = G.synchroAgendas_(ss, 600000); tours++; } while (r.reste > 0 && tours < 20);
+  do { r = G.synchroAgendas_(ss, 600000); tours++; } while (r.reste > 0 && tours < 400);
   assert.strictEqual(r.reste, 0, 'tout est recréé');
   assert.strictEqual(r.panne, '');
   const avant = nbEvenements();
@@ -52,7 +64,7 @@ const props = () => G.PropertiesService.getScriptProperties();
 
 test('notifications coupées par défaut : aucune invitation envoyée', () => {
   toutSupprimer();
-  let r, t = 0; do { r = G.synchroAgendas_(ss, 600000); t++; } while (r.reste > 0 && t < 20);
+  let r, t = 0; do { r = G.synchroAgendas_(ss, 600000); t++; } while (r.reste > 0 && t < 400);
   assert.ok(nbEvenements() > 0);
   assert.strictEqual(invitations(), 0);
 });
@@ -69,7 +81,7 @@ test('notifications activées : un petit changement notifie, un gros lot reste s
   // gros lot : tout est recréé, aucune nouvelle invitation
   const avant = invitations();
   toutSupprimer();
-  let r2, t = 0; do { r2 = G.synchroAgendas_(ss, 600000); t++; } while (r2.reste > 0 && t < 20);
+  let r2, t = 0; do { r2 = G.synchroAgendas_(ss, 600000); t++; } while (r2.reste > 0 && t < 400);
   assert.strictEqual(invitations(), 0, 'gros lot silencieux');
 });
 
