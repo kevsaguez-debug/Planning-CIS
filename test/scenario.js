@@ -704,6 +704,7 @@ test('Google Agenda : invitations créées, mises à jour au changement, retiré
   const cal = Object.values(G.__agendas)[0];
   assert(cal && /Gardes · .*\(synchro\)/.test(cal.getName()), 'agenda de synchro créé');
   assert(cal.masque && !cal.selectionne, 'agenda de synchro masqué chez le propriétaire');
+  { let t = 0; while (G.__declencheurs.includes('synchroAgendas') && t++ < 50) G.synchroAgendas(); } // créations par paquets : on laisse finir
   let evs = cal.actifs();
   assert(evs.length > 10, 'gardes de Kevin créées : ' + evs.length);
   assert(evs.every(e => e.o.guests === KEV_MAIL && e.o.sendInvites === false), 'invitation sans e-mail');
@@ -724,6 +725,7 @@ test('Google Agenda : invitations créées, mises à jour au changement, retiré
   assert.strictEqual(r.crees + r.supprimes, 0); assert.strictEqual(G.__appelsAgenda, appels);
   // un remplacement : seul l'événement concerné change
   G.apiActiverAgendaGoogle(BOYAT, BOY_MAIL);
+  { let t = 0; while (G.__declencheurs.includes('synchroAgendas') && t++ < 50) G.synchroAgendas(); }
   const avantB = cal.actifs().filter(e => e.o.guests === BOY_MAIL).length;
   const gb = G.apiGardesADeclarer(BOYAT, false)[0];
   const cand = G.apiCandidats(BOYAT, gb.id, null).egaux.find(x => x.nom !== 'SAGUEZ Kevin');
@@ -747,7 +749,7 @@ test('Google Agenda : invitations créées, mises à jour au changement, retiré
   G.apiActiverAgendaGoogle(KEV, KEV_MAIL);
   r = G.synchroAgendas_(ss, -1);
   assert(r.reste > 0 && G.__declencheurs.includes('synchroAgendas'), 'reprise programmée');
-  G.synchroAgendas();
+  { let t = 0; while (G.__declencheurs.includes('synchroAgendas') && t++ < 50) G.synchroAgendas(); }
   assert.strictEqual(cal.actifs().filter(e => e.o.guests === KEV_MAIL).length, evs.length);
   G.__sansFond = false;
   // un recalcul relance la synchro
@@ -767,12 +769,14 @@ test('Partage avec un proche : Google Agenda du proche et lien en lecture seule'
   assert(!G.apiAccueil(KEV).agendaGoogle);
   assert(!JSON.stringify(ss.getSheets().map(sh => sh.v)).includes(PROCHE), 'adresse du proche absente du classeur');
   const cal = Object.values(G.__agendas)[0];
+  { let t = 0; while (G.__declencheurs.includes('synchroAgendas') && t++ < 50) G.synchroAgendas(); }
   const evP = cal.actifs().filter(e => e.o.guests === PROCHE);
   assert(evP.length > 10, 'gardes envoyées au proche : ' + evP.length);
   assert(evP.every(e => / Kevin · /.test(e.titre) && /Kevin est en /.test(e.o.description) && !/Déclare-la/.test(e.o.description)), evP[0].titre + ' / ' + evP[0].o.description);
   assert.throws(() => G.apiActiverAgendaGoogle(KEV, PROCHE), /proche/);
   // l'agent s'inscrit aussi : deux séries distinctes, celle du proche ne bouge pas
   G.apiActiverAgendaGoogle(KEV, 'kevin.test@gmail.com');
+  { let t = 0; while (G.__declencheurs.includes('synchroAgendas') && t++ < 50) G.synchroAgendas(); }
   assert.strictEqual(cal.actifs().filter(e => e.o.guests === PROCHE).length, evP.length);
   assert.strictEqual(cal.actifs().filter(e => e.o.guests === 'kevin.test@gmail.com').length, evP.length);
   assert.throws(() => G.apiProcheAgenda(KEV, 'kevin.test@gmail.com'), /ton adresse/);
@@ -810,6 +814,7 @@ test('Partage avec un proche : Google Agenda du proche et lien en lecture seule'
 test('Google Agenda : adresse refusée par Google retirée et bloquée, sans nouveau retour d\'erreur', () => {
   const FAUTE = 'christophe.faute@gmail.com', BONNE = 'christophe.bon@gmail.com';
   G.apiActiverAgendaGoogle(BOYAT, FAUTE);
+  { let t = 0; while (G.__declencheurs.includes('synchroAgendas') && t++ < 50) G.synchroAgendas(); }
   const cal = Object.values(G.__agendas)[0];
   const nb = cal.actifs().filter(e => e.o.guests === FAUTE).length;
   assert(nb > 10);
@@ -826,6 +831,7 @@ test('Google Agenda : adresse refusée par Google retirée et bloquée, sans nou
   assert.throws(() => G.apiProcheAgenda(KEV, FAUTE), /refuse cette adresse/);
   // la bonne adresse marche, et un recalcul ne retouche pas les anciennes
   G.apiActiverAgendaGoogle(BOYAT, BONNE);
+  { let t = 0; while (G.__declencheurs.includes('synchroAgendas') && t++ < 50) G.synchroAgendas(); }
   assert.strictEqual(cal.actifs().filter(e => e.o.guests === BONNE).length, nb);
   const appels = G.__appelsAgenda;
   const r = G.synchroAgendas_(ss, 60000);
@@ -848,7 +854,7 @@ test('Effectif : Mail = carnet d\'adresses, case « Agenda Google » = inscripti
   assert(cM > 0 && cA > cM, 'colonnes Mail puis Agenda Google');
   const ligne = eff.v.findIndex(r => r[cN] === 'BOSSET Cyril') + 1;
   const cal = Object.values(G.__agendas)[0];
-  const synchro = () => { G.invaliderCache_(); G.synchroAgendas_(ss, 60000); };
+  const synchro = () => { G.invaliderCache_(); let r, t = 0; do { r = G.synchroAgendas_(ss, 60000); } while (r.reste > 0 && !r.panne && t++ < 50); };
   // une adresse seule ne l'inscrit pas
   eff.set(ligne, cM + 1, ' Cyril.Test@Gmail.com ');
   G.__declencheurs.length = 0;
