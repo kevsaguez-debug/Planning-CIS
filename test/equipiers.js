@@ -36,11 +36,31 @@ test('FPTSR : COD1 + chef d\'agrès + 2 chefs d\'équipe + 2 équipiers', () => 
   assert(a.fpt.ok, a.fpt.manque);
 });
 
-test('un seul chef d\'équipe : le FPTSR ne part pas', () => {
+test('un seul chef d\'équipe : le FPTSR part en mode dégradé (un équipier INC tient la place, comme Nexsis)', () => {
   const d = monde([equipe.CA, equipe.COD, equipe.CE1, equipe.EQ1, equipe.EQ2, pers('G EQ', { ...COMPS_EQ })]);
+  assert(G.armement_(noms(d), d).fpt.ok);
+});
+
+test('mode dégradé : il faut quand même assez d\'équipiers incendie', () => {
+  const lisa = pers('I Lisa', { 'Équipier VSAV': true, 'Équipier OD': true });
+  const d = monde([equipe.CA, equipe.COD, equipe.CE1, equipe.EQ1, equipe.EQ2, lisa]);
   const a = G.armement_(noms(d), d);
   assert(!a.fpt.ok);
-  assert.strictEqual(a.fpt.manque, "Chef d'équipe 1/2");
+  assert.strictEqual(a.fpt.manque, 'Équipier INC 1/2');
+});
+
+test('garde réelle : FPTSR + VSAV avec 9 présents dont un seul vrai chef d\'équipe de plus', () => {
+  const ca = (n, extra) => pers(n, { 'CA TE': true, 'COD1': true, ...COMPS_EQ, ...extra });
+  const d = monde([
+    ca('LAM CA'), ca('GAR CA'),
+    pers('BAL COD', { 'CA EPC': true, 'COD1': true, ...COMPS_EQ }),
+    pers('MES CAVSAV', { 'CA VSAV': true, 'COD0': true, ...COMPS_EQ }),
+    pers('TUV CE', { "Chef d'équipe": true, 'COD0': true, ...COMPS_EQ }),
+    pers('COL EQ', { ...COMPS_EQ }), pers('TUC EQ', { ...COMPS_EQ }), pers('BRU EQ', { ...COMPS_EQ }), pers('CHA EQ', { ...COMPS_EQ }),
+  ]);
+  const a = G.armement_(noms(d), d);
+  assert(a.fpt.ok, a.fpt.manque);
+  assert(a.vsav.ok, a.vsav.manque);
 });
 
 test('qui peut le plus peut le moins : un deuxième chef d\'agrès tient une place de chef d\'équipe', () => {

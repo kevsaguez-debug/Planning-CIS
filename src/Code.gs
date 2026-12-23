@@ -85,8 +85,10 @@ function compsDesCodes(fonction, permis) {
  * « Qui peut le plus peut le moins » : un chef d'agrès compte comme chef d'équipe (voir INCLUT).
  * SR = le FPTSR en secours routier (3 personnes) ; il ne part pas en même temps que le FPTSR incendie.
  */
+// Un poste « A|B » se tient avec A ou B. Mode dégradé de Nexsis : sans chef d'équipe, un équipier INC tient la place.
+const CE_OU_INC = "Chef d'équipe|Équipier INC";
 const ENGINS = {
-  FPTSR: { postes: ['CA TE', 'COD1', "Chef d'équipe", "Chef d'équipe", 'Équipier INC', 'Équipier INC'] },
+  FPTSR: { postes: ['CA TE', 'COD1', CE_OU_INC, CE_OU_INC, 'Équipier INC', 'Équipier INC'] },
   VSAV: { postes: ['CA VSAV', 'COD0', 'Équipier VSAV'] },
   EPC: { postes: ['CA EPC', 'COD6', null] },
   SR: { postes: ['CA SR', 'COD1', 'Équipier SR'] },
@@ -1445,12 +1447,17 @@ function armement_(noms, d) {
   return { fpt: fpt, vsav: avecFpt('VSAV'), epc: avecFpt('EPC'), vsavSeul: vsavSeul, sr: sr, n: pers.length };
 }
 
+/** La personne a-t-elle la compétence du poste (ou l'une des deux, pour un poste « A|B ») ? */
+function peutTenir_(p, poste) {
+  return poste.split('|').some(function (c) { return p.comps[c]; });
+}
+
 /** Une personne différente pour chaque poste (affectation maximale, un poste null = n'importe qui). */
 function affecter_(pers, postes) {
   const tenu = []; // personne -> poste
   const essayer = function (k, vu) {
     for (let i = 0; i < pers.length; i++) {
-      if (vu[i] || (postes[k] && !pers[i].comps[postes[k]])) continue;
+      if (vu[i] || (postes[k] && !peutTenir_(pers[i], postes[k]))) continue;
       vu[i] = true;
       if (tenu[i] === undefined || essayer(tenu[i], vu)) { tenu[i] = k; return true; }
     }
@@ -1467,11 +1474,14 @@ function verifierPostes_(pers, postes) {
   const insuffisant = pers.length < postes.length;
   if (insuffisant) manque.push('effectif ' + pers.length + '/' + postes.length);
   const besoins = {}, ordre = [];
-  postes.forEach(function (c) { if (!c) return; if (!besoins[c]) { besoins[c] = 0; ordre.push(c); } besoins[c]++; });
+  // un poste « A|B » est décrit par A (le chef d'équipe) dans les messages
+  const poste1 = postes.map(function (c) { return c ? c.split('|')[0] : c; });
+  postes.forEach(function (c, k) { const n = poste1[k]; if (!n) return; if (!besoins[n]) { besoins[n] = 0; ordre.push(n); } besoins[n]++; });
   // Ce qui coince : la compétence dont il suffit d'ajouter 1, 2… personnes pour que tout le monde ait sa place
   const coince = [];
   ordre.forEach(function (c) {
-    if (!pers.some(function (p) { return p.comps[c]; })) { manque.push('pas de ' + c); return; }
+    const tenable = postes.filter(function (q, k) { return poste1[k] === c; })[0];
+    if (!pers.some(function (p) { return peutTenir_(p, tenable); })) { manque.push('pas de ' + c); return; }
     if (insuffisant) return;
     const joker = { nom: '?', comps: fermeture({ [c]: true }), stagiaire: false };
     for (let m = 1; m <= besoins[c]; m++) {
